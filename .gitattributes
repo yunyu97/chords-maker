@@ -1,0 +1,9 @@
+* text=auto
+*.sh text eol=lf
+*.yml text eol=lf
+*.abc text eol=lf
+*.ttf binary
+*.otf binary
+*.png binary
+*.jpg binary
+*.pdf binary
