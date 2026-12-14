@@ -277,7 +277,7 @@ static void abc_pitch(FILE *f, int midi, int fifths) {
     else { fputc(L, f); for (int o = oct; o < 4; o++) fputc(',', f); }
 }
 
-int abc_write(const Score *s, const char *path, const Chord *chords, const int *chord_tick, int nchords) {
+int abc_write(const Score *s, const char *path, const ScChord *chords, const int *chord_tick, int nchords) {
     FILE *f = fopen(path, "w");
     if (!f) return 0;
     int unit = TPQ / 2;

@@ -238,7 +238,7 @@ static void draw_side(Rectangle area) {
     }
     /* diagrams of the chords used */
     float dy = chart_bottom + 40;
-    Chord uniq[24]; int vi[24], nu = 0;
+    ScChord uniq[24]; int vi[24], nu = 0;
     for (int i = 0; i < g->nslots && nu < 24; i++) {
         if (g->slots[i].shape.root < 0) continue;
         int dup = 0;
@@ -265,7 +265,7 @@ static void save_dialog(const char *ext_unused, const char *desc_unused) {
     const char *ext = strrchr(out, '.');
     if (!ext) ext = ".mid";
     const Suggestion *g = &app.sg[app.level];
-    Chord *ch = malloc(sizeof(Chord) * (g->nslots + 1));
+    ScChord *ch = malloc(sizeof(ScChord) * (g->nslots + 1));
     int *tk = malloc(sizeof(int) * (g->nslots + 1)), *ln = malloc(sizeof(int) * (g->nslots + 1));
     int (*vm)[6] = calloc(g->nslots + 1, sizeof *vm);
     for (int i = 0; i < g->nslots; i++) {

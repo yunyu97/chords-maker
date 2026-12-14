@@ -6,8 +6,8 @@
 
 typedef struct {
     int start, len;    /* ticks */
-    Chord sounding;    /* the chord as it sounds */
-    Chord shape;       /* the chord shape to finger (sounding minus capo) */
+    ScChord sounding;    /* the chord as it sounds */
+    ScChord shape;       /* the chord shape to finger (sounding minus capo) */
     int voicing;       /* index into the chords-db list of the shape, -1 none */
     double fit;        /* 0..1: how well the notes of this slot fit the chord */
 } ChordSlot;
@@ -31,7 +31,7 @@ int  theory_suggest(const Score *s, const GuitarDB *db, int level, int grain, Su
 void suggestion_free(Suggestion *sg);
 
 /* Compare two chords the way MIREX "majmin" does: same root and same third (major/minor family). */
-int  chord_majmin_equal(const Chord *a, const Chord *b);
+int  chord_majmin_equal(const ScChord *a, const ScChord *b);
 int  chord_is_minorish(int quality);
 
 #endif

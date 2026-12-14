@@ -52,11 +52,11 @@ typedef struct {
     int root;      /* pitch class 0..11, -1 = N.C. */
     int quality;   /* Q_* */
     int bass;      /* pitch class of a slash bass, -1 if none */
-} Chord;
+} ScChord;
 
 typedef struct {
     int start;     /* tick */
-    Chord chord;
+    ScChord chord;
     char text[24]; /* as printed */
     SrcBox box;
 } ChordSym;
@@ -101,9 +101,9 @@ int  key_prefers_flats(const Score *s);
 int  fifths_to_major_tonic(int fifths);
 
 /* chords */
-int  chord_parse(const char *text, Chord *out);              /* 1 on success */
-void chord_name(const Chord *c, char *out, int prefer_flats);
-int  chord_has_pc(const Chord *c, int pc);
-int  chord_pcs(const Chord *c, int *pcs);                    /* returns count */
+int  chord_parse(const char *text, ScChord *out);              /* 1 on success */
+void chord_name(const ScChord *c, char *out, int prefer_flats);
+int  chord_has_pc(const ScChord *c, int pc);
+int  chord_pcs(const ScChord *c, int *pcs);                    /* returns count */
 
 #endif

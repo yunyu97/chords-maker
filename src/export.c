@@ -114,7 +114,7 @@ static void xml_type(int dur, const char **type, int *dots) {
     for (int i = 0; i < 6; i++) if (dur >= T[i].t) { *type = T[i].n; return; }
 }
 
-int musicxml_write(const Score *s, const char *path, const Chord *chords, const int *chord_tick, int nchords) {
+int musicxml_write(const Score *s, const char *path, const ScChord *chords, const int *chord_tick, int nchords) {
     FILE *f = fopen(path, "w");
     if (!f) return 0;
     int flats = key_prefers_flats(s);
@@ -201,7 +201,7 @@ static int ly_dur_piece(int dur, char *out) {
     sprintf(out, "32"); return 60;
 }
 
-static void ly_event(FILE *f, const Note *n, int flats, int dur, int is_chordname, const Chord *ch, int tie_after) {
+static void ly_event(FILE *f, const Note *n, int flats, int dur, int is_chordname, const ScChord *ch, int tie_after) {
     int first = 1;
     while (dur > 0) {
         char d[8]; int used = ly_dur_piece(dur, d);

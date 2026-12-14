@@ -35,7 +35,7 @@ int chord_is_minorish(int q) {
     return q == Q_MIN || q == Q_M7 || q == Q_M6 || q == Q_M9 || q == Q_DIM || q == Q_M7B5 || q == Q_DIM7;
 }
 
-int chord_majmin_equal(const Chord *a, const Chord *b) {
+int chord_majmin_equal(const ScChord *a, const ScChord *b) {
     if (a->root < 0 || b->root < 0) return a->root == b->root;
     if (a->root != b->root) return 0;
     /* sus and power chords have no third: count them as matching either */
@@ -93,7 +93,7 @@ typedef struct {
     double w[12];      /* melody/harmony evidence per pitch class */
     double bass[12];   /* lowest sounding note evidence */
     double total;
-    Chord printed;     /* chord symbol in effect, root -1 if none */
+    ScChord printed;     /* chord symbol in effect, root -1 if none */
     double printed_w;
     int pickup;
     int bar_start;     /* segment starts a measure */
@@ -197,7 +197,7 @@ static double diatonic_prior(int root, int q, int tonic, int minor) {
     }
 }
 
-static double printed_similarity(const Chord *a, const Chord *p) {
+static double printed_similarity(const ScChord *a, const ScChord *p) {
     if (p->root < 0 || a->root < 0) return 0;
     int pa[8], pp[8];
     int na = chord_pcs(a, pa), np = chord_pcs(p, pp), shared = 0;
@@ -219,7 +219,7 @@ static int in_key(int pc) {
     return 0;
 }
 
-static double emission(const Seg *g, const Chord *c, int level, double *fit_out) {
+static double emission(const Seg *g, const ScChord *c, int level, double *fit_out) {
     const ChordQuality *Q = &chord_quality[c->quality];
     int pcs[8], n = chord_pcs(c, pcs);
     int in[12] = {0};
@@ -245,7 +245,7 @@ static double emission(const Seg *g, const Chord *c, int level, double *fit_out)
     return e;
 }
 
-typedef struct { Chord c; } Cand;
+typedef struct { ScChord c; } Cand;
 
 static double run_viterbi(const Score *s, Seg *sg, int nseg, const Cand *cand, int ncand,
                           int level, int *path, double *fits) {
@@ -264,7 +264,7 @@ static double run_viterbi(const Score *s, Seg *sg, int nseg, const Cand *cand, i
     int last = nseg - 1;
     for (int j = 0; j < nseg; j++) {
         for (int k = 0; k < ncand; k++) {
-            const Chord *ck = &cand[k].c;
+            const ScChord *ck = &cand[k].c;
             double e = E[j * ncand + k];
             int is_tonic = ck->root == tonic && chord_is_minorish(ck->quality) == minor;
             if (j == last && is_tonic) e += 1.2;
@@ -274,7 +274,7 @@ static double run_viterbi(const Score *s, Seg *sg, int nseg, const Cand *cand, i
             for (int p = 0; p < ncand; p++) {
                 double t = D[(j - 1) * ncand + p];
                 if (p != k) {
-                    const Chord *cp = &cand[p].c;
+                    const ScChord *cp = &cand[p].c;
                     double pen = sg[j].bar_start ? 0.35 : 1.2;
                     if (sg[j].printed.root >= 0) pen *= 0.3;   /* the sheet tells us where chords change */
                     t -= pen;
@@ -339,7 +339,7 @@ int theory_suggest(const Score *s, const GuitarDB *db, int level, int grain, Sug
     out->slots = calloc(nseg, sizeof(ChordSlot));
     int ns = 0;
     for (int j = 0; j < nseg; j++) {
-        Chord c = bestcand[bestpath[j]].c;
+        ScChord c = bestcand[bestpath[j]].c;
         if (sg[j].pickup && sg[j].total < 1e-9 && sg[j].printed.root < 0) continue;
         if (sg[j].pickup && sg[j].printed.root < 0) c.root = -1;   /* no chord under a pickup */
         /* merge with the previous slot when the chord does not change */

@@ -62,12 +62,12 @@ static void align(const Tok *a, int na, const Tok *b, int nb, int *pc, int *dc, 
 }
 
 /* chord in effect at tick t: printed reference */
-static const Chord *ref_at(const Score *s, int t) {
-    const Chord *c = NULL;
+static const ScChord *ref_at(const Score *s, int t) {
+    const ScChord *c = NULL;
     for (int i = 0; i < s->nchords; i++) if (s->chords[i].start <= t) c = &s->chords[i].chord;
     return c;
 }
-static const Chord *sug_at(const Suggestion *g, int t) {
+static const ScChord *sug_at(const Suggestion *g, int t) {
     for (int i = 0; i < g->nslots; i++) if (g->slots[i].start <= t && t < g->slots[i].start + g->slots[i].len) return &g->slots[i].sounding;
     return NULL;
 }
@@ -79,10 +79,10 @@ static double chord_acc(const Score *truth, const Score *b, const Suggestion *g)
     /* compare beat k of the truth with beat k of b, aligned at the first full measure */
     int off_a = truth->pickup, off_b = b->pickup;
     for (int t = off_a; t < truth->end_tick; t += beat) {
-        const Chord *r = ref_at(truth, t);
+        const ScChord *r = ref_at(truth, t);
         if (!r || r->root < 0) continue;
         tot++;
-        const Chord *c = sug_at(g, t - off_a + off_b);
+        const ScChord *c = sug_at(g, t - off_a + off_b);
         if (c && chord_majmin_equal(r, c)) ok++;
     }
     return tot ? (double)ok / tot : 0;
@@ -130,7 +130,7 @@ static int do_eval(int argc, char **argv) {
         int *L = calloc((size_t)(na2 + 1) * (nb2 + 1), sizeof(int));
         for (int i = 1; i <= na2; i++)
             for (int j = 1; j <= nb2; j++) {
-                const Chord *x = &truth.chords[i - 1].chord, *y = &rec.chords[j - 1].chord;
+                const ScChord *x = &truth.chords[i - 1].chord, *y = &rec.chords[j - 1].chord;
                 int eq = x->root == y->root && x->quality == y->quality;
                 int v = L[(i - 1) * (nb2 + 1) + j - 1] + eq;
                 if (L[(i - 1) * (nb2 + 1) + j] > v) v = L[(i - 1) * (nb2 + 1) + j];

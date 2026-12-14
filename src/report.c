@@ -80,7 +80,7 @@ void report_print(FILE *f, const Score *s, const Suggestion sg[NLEVELS], const G
         fprintf(f, "\n");
         if (diagrams) {
             /* unique shapes, printed side by side */
-            Chord uniq[64]; int nu = 0, vidx[64];
+            ScChord uniq[64]; int nu = 0, vidx[64];
             for (int i = 0; i < g->nslots && nu < 64; i++) {
                 if (g->slots[i].shape.root < 0) continue;
                 int dup = 0;

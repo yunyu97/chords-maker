@@ -6,7 +6,7 @@
 typedef struct {
     int x0, y0, x1, y1;
     char text[24];
-    Chord chord;
+    ScChord chord;
 } OcrWord;
 
 int ocr_init(void);

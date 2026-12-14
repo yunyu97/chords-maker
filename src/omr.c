@@ -44,7 +44,7 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
     StaffHeader hdr = {0, 0, 4, 4, 0};
     int any_staff = 0, any_tab = 0;
     /* chord symbols found above staves, kept with their staff list index and x */
-    typedef struct { int list; double x; Chord c; char text[24]; SrcBox box; } Sym;
+    typedef struct { int list; double x; ScChord c; char text[24]; SrcBox box; } Sym;
     Sym syms[512]; int nsym = 0;
     int all_jianpu = 1;
 

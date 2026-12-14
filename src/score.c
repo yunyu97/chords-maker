@@ -133,7 +133,7 @@ void score_transpose(Score *s, int semis) {
     for (int i = 0; i < s->nnotes; i++)
         for (int k = 0; k < s->notes[i].npitch; k++) s->notes[i].pitch[k] += semis;
     for (int i = 0; i < s->nchords; i++) {
-        Chord *c = &s->chords[i].chord;
+        ScChord *c = &s->chords[i].chord;
         if (c->root >= 0) c->root = ((c->root + semis) % 12 + 12) % 12;
         if (c->bass >= 0) c->bass = ((c->bass + semis) % 12 + 12) % 12;
     }
@@ -175,7 +175,7 @@ static int letter_pc(char c) {
 
 /* Parse a chord symbol such as "C", "F#m7", "Bbmaj7", "Dsus4", "G/B", "E7(b9)".
  * Accepts the usual spellings (min, -, M7, Δ, °, ø, +). */
-int chord_parse(const char *text, Chord *out) {
+int chord_parse(const char *text, ScChord *out) {
     const char *p = text;
     while (*p == ' ' || *p == '(') p++;
     if (!strncmp(p, "N.C", 3) || !strncmp(p, "NC", 2)) { out->root = -1; out->quality = Q_MAJ; out->bass = -1; return 1; }
@@ -233,20 +233,20 @@ int chord_parse(const char *text, Chord *out) {
     return 0;
 }
 
-void chord_name(const Chord *c, char *out, int prefer_flats) {
+void chord_name(const ScChord *c, char *out, int prefer_flats) {
     if (c->root < 0) { strcpy(out, "N.C."); return; }
     sprintf(out, "%s%s", pc_name(c->root, prefer_flats), chord_quality[c->quality].suffix);
     if (c->bass >= 0 && c->bass != c->root) { strcat(out, "/"); strcat(out, pc_name(c->bass, prefer_flats)); }
 }
 
-int chord_pcs(const Chord *c, int *pcs) {
+int chord_pcs(const ScChord *c, int *pcs) {
     if (c->root < 0) return 0;
     const ChordQuality *q = &chord_quality[c->quality];
     for (int i = 0; i < q->ntones; i++) pcs[i] = (c->root + q->tones[i]) % 12;
     return q->ntones;
 }
 
-int chord_has_pc(const Chord *c, int pc) {
+int chord_has_pc(const ScChord *c, int pc) {
     int pcs[8], n = chord_pcs(c, pcs);
     for (int i = 0; i < n; i++) if (pcs[i] == ((pc % 12) + 12) % 12) return 1;
     return 0;

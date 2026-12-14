@@ -84,7 +84,7 @@ int main(int argc, char **argv) {
 
     int out_level = level >= 0 ? level : LEVEL_NORMAL;
     const Suggestion *g = &sg[out_level];
-    Chord *ch = malloc(sizeof(Chord) * (g->nslots + 1));
+    ScChord *ch = malloc(sizeof(ScChord) * (g->nslots + 1));
     int *tk = malloc(sizeof(int) * (g->nslots + 1)), *ln = malloc(sizeof(int) * (g->nslots + 1));
     int (*vm)[6] = calloc(g->nslots + 1, sizeof *vm);
     for (int i = 0; i < g->nslots; i++) {

@@ -3,7 +3,7 @@
  *
  * Templates are rendered at start-up from the bundled open fonts (DejaVu, Liberation)
  * with stb_truetype. A glyph is described by a 16x16 ink-density grid plus its aspect
- * ratio and matched to the nearest template. Chord names are decoded with a closed
+ * ratio and matched to the nearest template. ScChord names are decoded with a closed
  * grammar (root, accidental, suffix, slash bass), which corrects most single-glyph
  * confusions such as s/5 or b/6.
  */
@@ -249,7 +249,7 @@ static float decode_chord(Glyph *g, int n, char *text, int textlen) {
 }
 
 /* map our decoded spelling to something chord_parse understands */
-static int parse_decoded(const char *t, Chord *c) {
+static int parse_decoded(const char *t, ScChord *c) {
     char buf[64]; const char *p = t; char *o = buf;
     while (*p && o - buf < 60) {
         if (!strncmp(p, "\xE2\x96\xB3", 3) || !strncmp(p, "\xCE\x94", 2)) {
@@ -361,7 +361,7 @@ static int words_to_chords_line(const Bin *b, const int *labels, Glyph *g, int n
             for (int k = i; k < j; k++) glyph_classify(b, labels, &g[k]);
             char text[64];
             float cost = decode_chord(&g[i], len, text, sizeof text);
-            Chord ch;
+            ScChord ch;
             if (cost < maxcost && parse_decoded(text, &ch)) {
                 OcrWord *w = &out[nw++];
                 w->x0 = g[i].x0; w->x1 = g[j - 1].x1; w->y0 = g[i].y0; w->y1 = g[i].y1;
