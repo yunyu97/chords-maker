@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Chords Maker
+Comment=Read sheet music, play it, and get guitar chords
+Exec=chords-maker %f
+Icon=chords-maker
+Categories=Audio;Music;Education;

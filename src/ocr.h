@@ -1,0 +1,28 @@
+/* ocr.h - glyph recognition for chord names, TAB fret numbers and jianpu digits. */
+#ifndef SC_OCR_H
+#define SC_OCR_H
+#include "staff.h"
+
+typedef struct {
+    int x0, y0, x1, y1;
+    char text[24];
+    Chord chord;
+} OcrWord;
+
+int ocr_init(void);
+/* digit 0-9 for the glyph made of the given components (ids may be NULL to take all ink in the box) */
+int ocr_best_digit(const Bin *b, const int *labels, int x0, int y0, int x1, int y1, const int *ids, int nid, float *dist);
+int ocr_classify_bitmap(const unsigned char *bm, int w, int h, const int *cps, int ncp, float *dist);
+int ocr_best_class(const Bin *b, const int *labels, int x0, int y0, int x1, int y1, const int *ids, int nid,
+                   const int *cps, int ncp, float *dist);
+
+int ocr_chords_in_rect(const Bin *b, const Comp *c, int nc, const int *labels, int x0, int y0, int x1, int y1, int maxh, OcrWord *out, int max);
+
+/* chord names printed above a notation staff */
+int ocr_chord_symbols(const Bin *nb, const Comp *c, int nc, const int *labels, const Staff *st, OcrWord *out, int max);
+/* numbered notation page; returns 1 if the page was read as jianpu */
+int jianpu_read_page(const Bin *b, int page, Score *s);
+/* a page of chord names (optionally with lyrics); returns 1 if chords were found */
+int chordsheet_read_page(const Bin *b, int page, Score *s);
+
+#endif

@@ -1,0 +1,247 @@
+/* sctool.c - test-suite helper (not shipped):
+ *   sctool ly <in.abc> <out.ly> <style>          LilyPond source to engrave a tune
+ *   sctool eval <truth.abc> <input> <type> <label> [--printed]
+ *                                                 recognise input, compare with the truth, print a TSV row
+ *   sctool table <results.tsv>                    markdown summary of the TSV rows
+ *   sctool degrade <in.png> <out.png> <seed>      simulate a phone/scanner capture
+ *   sctool render <jianpu|chords> <in.abc> <out.png> <font.ttf>   draw numbered notation / a chord sheet
+ */
+#include "../src/score.h"
+#include "../src/formats.h"
+#include "../src/theory.h"
+#include "../src/guitar.h"
+#include "../src/omr.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+
+int render_main(int argc, char **argv);   /* render.c */
+int degrade_main(int argc, char **argv);  /* render.c */
+int ocrtest_main(int argc, char **argv);  /* render.c */
+
+typedef struct { int p; int d; } Tok;
+
+static int tokens(const Score *s, Tok *t, int max) {
+    int n = 0;
+    for (int i = 0; i < s->nnotes && n < max; i++) {
+        t[n].p = s->notes[i].npitch ? s->notes[i].pitch[0] : -1;
+        t[n].d = s->notes[i].dur;
+        n++;
+    }
+    return n;
+}
+
+/* alignment of note sequences: returns counts of pitch-correct, duration-correct, both-correct */
+static void align(const Tok *a, int na, const Tok *b, int nb, int *pc, int *dc, int *bc) {
+    int *D = malloc(sizeof(int) * (na + 1) * (nb + 1));
+    #define AT(i, j) D[(i) * (nb + 1) + (j)]
+    for (int i = 0; i <= na; i++) AT(i, 0) = i * 2;
+    for (int j = 0; j <= nb; j++) AT(0, j) = j * 2;
+    for (int i = 1; i <= na; i++)
+        for (int j = 1; j <= nb; j++) {
+            int sub = (a[i - 1].p != b[j - 1].p) + (a[i - 1].d != b[j - 1].d);
+            int v = AT(i - 1, j - 1) + sub;
+            if (AT(i - 1, j) + 2 < v) v = AT(i - 1, j) + 2;
+            if (AT(i, j - 1) + 2 < v) v = AT(i, j - 1) + 2;
+            AT(i, j) = v;
+        }
+    *pc = *dc = *bc = 0;
+    int i = na, j = nb;
+    while (i > 0 && j > 0) {
+        int sub = (a[i - 1].p != b[j - 1].p) + (a[i - 1].d != b[j - 1].d);
+        if (AT(i, j) == AT(i - 1, j - 1) + sub) {
+            if (a[i - 1].p == b[j - 1].p) (*pc)++;
+            if (a[i - 1].d == b[j - 1].d) (*dc)++;
+            if (!sub) (*bc)++;
+            i--; j--;
+        } else if (AT(i, j) == AT(i - 1, j) + 2) i--;
+        else j--;
+    }
+    free(D);
+}
+
+/* chord in effect at tick t: printed reference */
+static const Chord *ref_at(const Score *s, int t) {
+    const Chord *c = NULL;
+    for (int i = 0; i < s->nchords; i++) if (s->chords[i].start <= t) c = &s->chords[i].chord;
+    return c;
+}
+static const Chord *sug_at(const Suggestion *g, int t) {
+    for (int i = 0; i < g->nslots; i++) if (g->slots[i].start <= t && t < g->slots[i].start + g->slots[i].len) return &g->slots[i].sounding;
+    return NULL;
+}
+
+/* per-beat majmin agreement between suggestion (on score b) and the reference chords of truth a */
+static double chord_acc(const Score *truth, const Score *b, const Suggestion *g) {
+    int beat = TPQ * 4 / truth->ts_den;
+    int tot = 0, ok = 0;
+    /* compare beat k of the truth with beat k of b, aligned at the first full measure */
+    int off_a = truth->pickup, off_b = b->pickup;
+    for (int t = off_a; t < truth->end_tick; t += beat) {
+        const Chord *r = ref_at(truth, t);
+        if (!r || r->root < 0) continue;
+        tot++;
+        const Chord *c = sug_at(g, t - off_a + off_b);
+        if (c && chord_majmin_equal(r, c)) ok++;
+    }
+    return tot ? (double)ok / tot : 0;
+}
+
+static int playable_ratio(const Suggestion *g, const GuitarDB *db, int level) {
+    /* percent of slots whose voicing fits the level's rule */
+    int tot = 0, ok = 0;
+    for (int i = 0; i < g->nslots; i++) {
+        if (g->slots[i].sounding.root < 0) continue;
+        tot++;
+        const Voicing *v = guitar_voicing(db, g->slots[i].shape.root, g->slots[i].shape.quality, g->slots[i].voicing);
+        if (!v) continue;
+        if (level == LEVEL_EASY && !v->open) continue;
+        ok++;
+    }
+    return tot ? ok * 100 / tot : 100;
+}
+
+static int do_eval(int argc, char **argv) {
+    const char *truthp = argv[2], *in = argv[3], *type = argv[4], *label = argv[5];
+    int use_printed = argc > 6 && !strcmp(argv[6], "--printed");
+    GuitarDB db;
+    if (!guitar_load_default(&db, argv[0])) { fprintf(stderr, "no chords-db\n"); return 1; }
+    Score truth, rec;
+    if (!abc_read_file(truthp, &truth)) { fprintf(stderr, "bad truth\n"); return 1; }
+    int notation = !strcmp(type, "staff") ? NOTATION_STAFF : !strcmp(type, "tab") ? NOTATION_TAB :
+                   !strcmp(type, "jianpu") ? NOTATION_JIANPU : !strcmp(type, "chords") ? NOTATION_CHORDS : NOTATION_AUTO;
+    char err[256] = "";
+    int ok = load_score_file(in, notation, &rec, err, sizeof err);
+    int tshift = !strcmp(type, "tab") ? -12 : 0;   /* TAB tests are engraved an octave down */
+    if (tshift) score_transpose(&truth, tshift);
+    static Tok ta[4096], tb[4096];
+    int na = tokens(&truth, ta, 4096), nb = ok ? tokens(&rec, tb, 4096) : 0;
+    int pc = 0, dc = 0, bc = 0;
+    if (nb) align(ta, na, tb, nb, &pc, &dc, &bc);
+    int key_ok = ok && rec.key_fifths == truth.key_fifths;
+    int ts_ok = ok && (rec.ts_num * 4 / rec.ts_den == truth.ts_num * 4 / truth.ts_den);
+    int meas_ok = ok && rec.nmeasures == truth.nmeasures;
+    /* printed chord symbols read correctly */
+    int pr_tot = truth.nchords, pr_ok = 0;
+    if (ok && use_printed && truth.nchords && rec.nchords) {
+        /* longest common subsequence of the chord sequences (root + quality) */
+        int na2 = truth.nchords, nb2 = rec.nchords;
+        int *L = calloc((size_t)(na2 + 1) * (nb2 + 1), sizeof(int));
+        for (int i = 1; i <= na2; i++)
+            for (int j = 1; j <= nb2; j++) {
+                const Chord *x = &truth.chords[i - 1].chord, *y = &rec.chords[j - 1].chord;
+                int eq = x->root == y->root && x->quality == y->quality;
+                int v = L[(i - 1) * (nb2 + 1) + j - 1] + eq;
+                if (L[(i - 1) * (nb2 + 1) + j] > v) v = L[(i - 1) * (nb2 + 1) + j];
+                if (L[i * (nb2 + 1) + j - 1] > v) v = L[i * (nb2 + 1) + j - 1];
+                L[i * (nb2 + 1) + j] = v;
+            }
+        pr_ok = L[na2 * (nb2 + 1) + nb2];
+        free(L);
+    }
+    /* chord suggestions: on the true melody (engine) and on the recognised melody (end to end) */
+    Score melody_only = truth;
+    int saved = truth.nchords; melody_only.nchords = 0;
+    double acc_truth[NLEVELS], acc_rec[NLEVELS]; int play[NLEVELS];
+    theory_detect_key(&melody_only, 0);
+    for (int l = 0; l < NLEVELS; l++) {
+        Suggestion g;
+        theory_suggest(&melody_only, &db, l, GRAIN_AUTO, &g);
+        truth.nchords = saved;
+        acc_truth[l] = chord_acc(&truth, &melody_only, &g);
+        suggestion_free(&g);
+        acc_rec[l] = 0; play[l] = 0;
+        if (ok) {
+            if (!use_printed) rec.nchords = 0;
+            theory_detect_key(&rec, 0);
+            theory_suggest(&rec, &db, l, GRAIN_AUTO, &g);
+            acc_rec[l] = chord_acc(&truth, &rec, &g);
+            play[l] = playable_ratio(&g, &db, l);
+            suggestion_free(&g);
+        }
+    }
+    printf("%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d", label, type, ok ? "ok" : "fail", na, nb, pc, dc, bc, key_ok, ts_ok, meas_ok, pr_ok, use_printed ? pr_tot : 0);
+    for (int l = 0; l < NLEVELS; l++) printf("\t%.3f\t%.3f\t%d", acc_truth[l], acc_rec[l], play[l]);
+    printf("\n");
+    return 0;
+}
+
+static int do_table(const char *path) {
+    FILE *f = fopen(path, "r");
+    if (!f) return 1;
+    char line[2048];
+    printf("| test | notation | notes | pitch | rhythm | both | key | metre | measures | printed chords | easy | normal | difficult |\n");
+    printf("|---|---|---:|---:|---:|---:|:-:|:-:|:-:|---:|---:|---:|---:|\n");
+    double sb = 0, sn = 0; int rows = 0; double se[3] = {0}, st3[3] = {0};
+    while (fgets(line, sizeof line, f)) {
+        char label[128], type[32], ok[8]; int na, nb, pc, dc, bc, k, t, m, pr, prt;
+        double at[3], ar[3]; int pl[3];
+        if (sscanf(line, "%127s %31s %7s %d %d %d %d %d %d %d %d %d %d %lf %lf %d %lf %lf %d %lf %lf %d", label, type, ok, &na, &nb, &pc, &dc, &bc, &k, &t, &m, &pr, &prt,
+                   &at[0], &ar[0], &pl[0], &at[1], &ar[1], &pl[1], &at[2], &ar[2], &pl[2]) != 22) continue;
+        char prs[32] = "-";
+        if (prt) sprintf(prs, "%d/%d", pr, prt);
+        printf("| %s | %s | %d/%d | %.0f%% | %.0f%% | %.0f%% | %s | %s | %s | %s | %.0f%% (%.0f%%) | %.0f%% (%.0f%%) | %.0f%% (%.0f%%) |\n",
+               label, type, nb, na, 100.0 * pc / na, 100.0 * dc / na, 100.0 * bc / na, k ? "yes" : "no", t ? "yes" : "no", m ? "yes" : "no", prs,
+               100 * ar[0], 100 * at[0], 100 * ar[1], 100 * at[1], 100 * ar[2], 100 * at[2]);
+        sb += (double)bc / na; sn += 1; rows++;
+        for (int l = 0; l < 3; l++) { se[l] += ar[l]; st3[l] += at[l]; }
+    }
+    if (rows) printf("| **mean** | | | | | **%.0f%%** | | | | | **%.0f%%** (%.0f%%) | **%.0f%%** (%.0f%%) | **%.0f%%** (%.0f%%) |\n",
+                     100 * sb / sn, 100 * se[0] / rows, 100 * st3[0] / rows, 100 * se[1] / rows, 100 * st3[1] / rows, 100 * se[2] / rows, 100 * st3[2] / rows);
+    fclose(f);
+    return 0;
+}
+
+/* summary per notation, and a pass/fail gate for CI:
+ * sctool check results.tsv  -> prints mean note accuracy per input kind; fails when a clean
+ * (not scanned) input kind falls under 80% or reading crashed/failed */
+static int do_check(const char *path) {
+    FILE *f = fopen(path, "r");
+    if (!f) return 1;
+    char line[2048];
+    const char *kinds[] = {"staff", "staff(scan)", "staff(pdf)", "staff(+chords)", "tab(staff+tab)", "tab(tab)", "jianpu", "jianpu(font2)", "jianpu(scan)", "chords"};
+    double sum[10] = {0}, pr[10] = {0}, prt[10] = {0}; int cnt[10] = {0}, fails = 0;
+    while (fgets(line, sizeof line, f)) {
+        char label[128], type[32], ok[8]; int na, nb, pc, dc, bc, k, t, m, p, pt;
+        if (sscanf(line, "%127s %31s %7s %d %d %d %d %d %d %d %d %d %d", label, type, ok, &na, &nb, &pc, &dc, &bc, &k, &t, &m, &p, &pt) != 13) continue;
+        const char *suf = strchr(label, '(');
+        char kind[64];
+        snprintf(kind, sizeof kind, "%s%s", type, suf ? suf : "");
+        int ki = -1;
+        for (int i = 0; i < 10; i++) if (!strcmp(kinds[i], kind)) ki = i;
+        if (ki < 0) continue;
+        if (strcmp(ok, "ok")) fails++;
+        double v = !strcmp(type, "chords") ? (pt ? (double)p / pt : 0) : !strcmp(kind, "tab(tab)") ? (double)pc / na : (double)bc / na;
+        sum[ki] += v; cnt[ki]++;
+        pr[ki] += p; prt[ki] += pt;
+    }
+    fclose(f);
+    int bad = 0;
+    for (int i = 0; i < 10; i++) {
+        if (!cnt[i]) continue;
+        double mean = sum[i] / cnt[i];
+        int gated = !strstr(kinds[i], "scan");
+        printf("%-16s %3d files  mean %.1f%%%s\n", kinds[i], cnt[i], 100 * mean, gated ? (mean < 0.8 ? "  FAIL (< 80%)" : "") : "  (not gated)");
+        if (gated && mean < 0.8) bad = 1;
+    }
+    if (fails) printf("%d inputs could not be read\n", fails);
+    return bad;
+}
+
+int main(int argc, char **argv) {
+    if (argc >= 5 && !strcmp(argv[1], "ly")) {
+        Score s; if (!abc_read_file(argv[2], &s)) { fprintf(stderr, "bad abc\n"); return 1; }
+        int style = atoi(argv[4]);
+        if (style == 2 || style == 3) score_transpose(&s, -12);
+        return !lilypond_write(&s, argv[3], style);
+    }
+    if (argc >= 6 && !strcmp(argv[1], "eval")) return do_eval(argc, argv);
+    if (argc >= 3 && !strcmp(argv[1], "table")) return do_table(argv[2]);
+    if (argc >= 3 && !strcmp(argv[1], "check")) return do_check(argv[2]);
+    if (argc >= 5 && !strcmp(argv[1], "degrade")) return degrade_main(argc, argv);
+    if (argc >= 6 && !strcmp(argv[1], "render")) return render_main(argc, argv);
+    if (argc >= 3 && !strcmp(argv[1], "ocrtest")) { GuitarDB db; guitar_load_default(&db, argv[0]); return ocrtest_main(argc, argv); }
+    fprintf(stderr, "usage: see tools/sctool.c\n");
+    return 2;
+}

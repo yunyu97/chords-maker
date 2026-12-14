@@ -1,0 +1,31 @@
+#!/bin/sh
+# Quick self-test of a built command-line tool on the bundled example pages.
+# usage: tests/selftest.sh <path to chords-maker-cli>
+set -e
+CLI=$1
+OUT=${TMPDIR:-/tmp}/sc-selftest
+mkdir -p "$OUT"
+fail() { echo "SELFTEST FAILED: $*"; exit 1; }
+
+"$CLI" --help > /dev/null
+# staff notation with printed chord names (PNG and PDF)
+"$CLI" --level easy examples/happy-birthday-staff-chords.png > "$OUT/a.txt"
+grep -q "Notes:     25 notes" "$OUT/a.txt" || fail "staff PNG: expected 25 notes"; grep -q "9 printed chord symbols" "$OUT/a.txt" || fail "staff PNG: chord names"
+"$CLI" --level easy examples/happy-birthday-staff-chords.pdf > "$OUT/b.txt"
+grep -q "Notes:     25 notes" "$OUT/b.txt" || fail "PDF: expected 25 notes"
+# guitar TAB with staff, jianpu, chord sheet, phone-like scan
+"$CLI" examples/greensleeves-staff-tab.png > "$OUT/c.txt"; grep -q "guitar TAB" "$OUT/c.txt" || fail "TAB not detected"
+"$CLI" examples/twinkle-jianpu.png > "$OUT/d.txt"; grep -q "jianpu" "$OUT/d.txt" || fail "jianpu not detected"; grep -q "42 notes" "$OUT/d.txt" || fail "jianpu notes"
+"$CLI" examples/four-chords-chord-sheet.png > "$OUT/e.txt"; grep -q "14 printed chord symbols" "$OUT/e.txt" || fail "chord sheet"
+"$CLI" examples/amazing-grace-scan.jpg > "$OUT/f.txt"; grep -q "F major" "$OUT/f.txt" || fail "scan: key"
+# exports and audio rendering (piano + guitar chords)
+"$CLI" --level normal --with-chords --midi "$OUT/t.mid" --musicxml "$OUT/t.musicxml" --abc "$OUT/t.abc" --wav "$OUT/t.wav" tests/songs/twinkle.abc > /dev/null 2> "$OUT/voice.txt"
+cat "$OUT/voice.txt"
+if [ -f data/piano.sf2 ]; then grep -q "SoundFont" "$OUT/voice.txt" || fail "piano SoundFont not used"; fi
+for f in t.mid t.musicxml t.abc; do test -s "$OUT/$f" || fail "missing $f"; done
+size=$(wc -c < "$OUT/t.wav"); [ "$size" -gt 1000000 ] || fail "wav too small"
+# the exported ABC reads back to the same number of notes
+"$CLI" "$OUT/t.abc" | grep -q "42 notes" || fail "ABC round trip"
+# difficulty rules: easy uses open shapes only
+"$CLI" --level easy --diagrams examples/four-chords-chord-sheet.png | grep -q "(barre)" && fail "easy level used a barre chord"
+echo "selftest OK"

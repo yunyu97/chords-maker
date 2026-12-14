@@ -1,0 +1,109 @@
+/* score.h - the in-memory model of a piece of music.
+ *
+ * Every reader (staff-notation OMR, guitar TAB, jianpu, chord sheets, ABC)
+ * produces a Score; the theory engine, the player and the exporters consume it.
+ *
+ * Time is measured in ticks, TPQ ticks per quarter note.
+ */
+#ifndef SC_SCORE_H
+#define SC_SCORE_H
+
+#include <stddef.h>
+
+#define TPQ 480
+#define SC_MAXPITCH 8
+
+enum { SRC_NONE, SRC_ABC, SRC_STAFF, SRC_TAB, SRC_JIANPU, SRC_CHORDSHEET };
+
+/* where a symbol was found on the page (for the GUI overlay) */
+typedef struct {
+    int page;          /* -1: not from an image */
+    int x, y, w, h;    /* pixels in the page image */
+} SrcBox;
+
+typedef struct {
+    int start;                 /* tick */
+    int dur;                   /* ticks */
+    int npitch;                /* 0 = rest */
+    int pitch[SC_MAXPITCH];    /* MIDI numbers, highest first */
+    int tie_next;              /* tied to the next note of the same pitch */
+    int measure;
+    SrcBox box;
+} Note;
+
+/* chord qualities, see chord_quality[] in score.c */
+enum {
+    Q_MAJ, Q_MIN, Q_7, Q_M7, Q_MAJ7, Q_SUS4, Q_SUS2, Q_DIM, Q_AUG, Q_6, Q_M6,
+    Q_ADD9, Q_9, Q_M7B5, Q_DIM7, Q_7SUS4, Q_M9, Q_MAJ9, Q_5, Q_COUNT
+};
+
+typedef struct {
+    const char *name;      /* short id */
+    const char *suffix;    /* display suffix after the root, e.g. "m7" */
+    const char *dbsuffix;  /* chords-db suffix */
+    int ntones;
+    int tones[6];          /* intervals above the root, root first */
+    double complexity;     /* 0 = plain triad */
+} ChordQuality;
+
+extern const ChordQuality chord_quality[Q_COUNT];
+
+typedef struct {
+    int root;      /* pitch class 0..11, -1 = N.C. */
+    int quality;   /* Q_* */
+    int bass;      /* pitch class of a slash bass, -1 if none */
+} Chord;
+
+typedef struct {
+    int start;     /* tick */
+    Chord chord;
+    char text[24]; /* as printed */
+    SrcBox box;
+} ChordSym;
+
+typedef struct {
+    char title[128];
+    int src;               /* SRC_* */
+    int key_fifths;        /* key signature: -7..7 */
+    int key_tonic;         /* detected/declared tonic pc, -1 unknown */
+    int key_minor;         /* 1 = minor */
+    int ts_num, ts_den;    /* time signature */
+    int ts_found;          /* 1 if read from the page, 0 if inferred */
+    int tempo;             /* quarter notes per minute */
+    int pickup;            /* ticks of an anacrusis before measure 1, 0 if none */
+
+    Note *notes; int nnotes, capnotes;
+    ChordSym *chords; int nchords, capchords;   /* chord symbols printed in the source */
+    int *mstart; int nmeasures, capm;           /* tick where each measure starts */
+    int end_tick;
+
+    /* page images the score was read from (grey, 8 bit), kept for the GUI */
+    int npages;
+    unsigned char *page_pix[16];
+    int page_w[16], page_h[16];
+    char warnings[1024];
+} Score;
+
+void score_init(Score *s);
+void score_free(Score *s);
+Note *score_add_note(Score *s);
+ChordSym *score_add_chord(Score *s);
+void score_add_measure(Score *s, int tick);
+void score_finish(Score *s);   /* sort, fix measures, resolve ties, compute end */
+int  score_measure_len(const Score *s);
+void score_warn(Score *s, const char *fmt, ...);
+void score_transpose(Score *s, int semis);
+
+/* pitch helpers */
+const char *pc_name(int pc, int prefer_flats);
+void midi_name(int midi, char *out, int prefer_flats); /* e.g. "C#4" */
+int  key_prefers_flats(const Score *s);
+int  fifths_to_major_tonic(int fifths);
+
+/* chords */
+int  chord_parse(const char *text, Chord *out);              /* 1 on success */
+void chord_name(const Chord *c, char *out, int prefer_flats);
+int  chord_has_pc(const Chord *c, int pc);
+int  chord_pcs(const Chord *c, int *pcs);                    /* returns count */
+
+#endif

@@ -1,0 +1,401 @@
+/* gui.c - the Chords Maker desktop window (raylib, zlib licence; file dialogs by tinyfiledialogs, zlib).
+ *
+ *   chords-maker [file]                       open the window, optionally with a score
+ *   chords-maker --screenshot out.png [--level easy|normal|difficult] file
+ *                                            render one frame to a PNG and exit (used by CI)
+ */
+#include <wchar.h>
+#include "raylib.h"
+#include "tinyfiledialogs.h"
+#include "score.h"
+#include "formats.h"
+#include "theory.h"
+#include "guitar.h"
+#include "player.h"
+#include "omr.h"
+#include "report.h"
+#include "util.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+
+#define RATE 44100
+#define CHUNK 2048
+
+static const Color BG = {246, 240, 222, 255};        /* paper, from the logo */
+static const Color PANEL = {238, 227, 176, 255};
+static const Color INK = {40, 34, 28, 255};
+static const Color ACCENT = {133, 0, 27, 255};       /* guitar neck red */
+static const Color HILITE = {255, 130, 39, 255};
+static const Color WOOD = {184, 123, 87, 255};
+static const Color NOTEBOX = {30, 140, 60, 200};
+static const Color CHORDBOX = {40, 90, 200, 200};
+
+typedef struct {
+    Score s; int loaded;
+    Suggestion sg[NLEVELS];
+    GuitarDB db;
+    Player *pl;
+    AudioStream stream; int audio_ok;
+    int playing;
+    int level, play_melody, play_chords;
+    int notation;
+    int transpose;
+    double tempo_scale;
+    Texture2D pages[16]; int npages;
+    float scroll;
+    char path[1024];
+    char status[512];
+    Font font; int have_font;
+    Texture2D logo; int have_logo;
+    float sample[CHUNK * 2];
+} App;
+
+static App app;
+
+static void text(const char *t, float x, float y, float size, Color c) {
+    if (app.have_font) DrawTextEx(app.font, t, (Vector2){x, y}, size, 0.5f, c);
+    else DrawText(t, (int)x, (int)y, (int)size, c);
+}
+static float text_w(const char *t, float size) {
+    return app.have_font ? MeasureTextEx(app.font, t, size, 0.5f).x : (float)MeasureText(t, (int)size);
+}
+
+static int button(const char *label, float x, float y, float w, float h, int active) {
+    Rectangle r = {x, y, w, h};
+    int hover = CheckCollisionPointRec(GetMousePosition(), r);
+    Color fill = active ? ACCENT : hover ? WOOD : (Color){255, 250, 235, 255};
+    DrawRectangleRounded(r, 0.25f, 6, fill);
+    DrawRectangleRoundedLinesEx(r, 0.25f, 6, 1.0f, INK);
+    float tw = text_w(label, 18);
+    text(label, x + (w - tw) / 2, y + (h - 18) / 2, 18, active ? WHITE : INK);
+    return hover && IsMouseButtonReleased(MOUSE_BUTTON_LEFT);
+}
+
+static void unload_pages(void) {
+    for (int i = 0; i < app.npages; i++) UnloadTexture(app.pages[i]);
+    app.npages = 0;
+}
+
+static void analyse(void) {
+    for (int l = 0; l < NLEVELS; l++) suggestion_free(&app.sg[l]);
+    theory_detect_key(&app.s, 0);
+    for (int l = 0; l < NLEVELS; l++) theory_suggest(&app.s, &app.db, l, GRAIN_AUTO, &app.sg[l]);
+}
+
+static void stop(void) { app.playing = 0; if (app.audio_ok) StopAudioStream(app.stream); }
+
+static void open_file(const char *path) {
+    stop();
+    if (app.loaded) { score_free(&app.s); app.loaded = 0; }
+    unload_pages();
+    snprintf(app.path, sizeof app.path, "%s", path);
+    snprintf(app.status, sizeof app.status, "Reading %s ...", GetFileName(path));
+    BeginDrawing(); ClearBackground(BG); text(app.status, 20, 80, 22, INK); EndDrawing();
+    char err[512] = "";
+    if (!load_score_file(path, app.notation, &app.s, err, sizeof err)) {
+        snprintf(app.status, sizeof app.status, "Could not read %s: %s", GetFileName(path), err);
+        return;
+    }
+    app.loaded = 1;
+    app.transpose = 0;
+    analyse();
+    for (int i = 0; i < app.s.npages && i < 16; i++) {
+        Image im = {app.s.page_pix[i], app.s.page_w[i], app.s.page_h[i], 1, PIXELFORMAT_UNCOMPRESSED_GRAYSCALE};
+        app.pages[app.npages++] = LoadTextureFromImage(im);
+        SetTextureFilter(app.pages[i], TEXTURE_FILTER_BILINEAR);
+    }
+    app.scroll = 0;
+    int nn = 0; for (int i = 0; i < app.s.nnotes; i++) if (app.s.notes[i].npitch) nn++;
+    snprintf(app.status, sizeof app.status, "%s: %d notes, %d measures, %d chord symbols%s", GetFileName(path), nn, app.s.nmeasures, app.s.nchords,
+             app.s.warnings[0] ? "  (some measures look wrong: see the warnings)" : "");
+}
+
+static void start_playback(void) {
+    if (!app.loaded || !app.audio_ok) return;
+    player_load(app.pl, &app.s, &app.sg[app.level], &app.db, app.play_melody, app.play_chords, app.tempo_scale);
+    player_seek(app.pl, 0);
+    app.playing = 1;
+    PlayAudioStream(app.stream);
+}
+
+static void feed_audio(void) {
+    if (!app.playing) return;
+    while (IsAudioStreamProcessed(app.stream)) {
+        int got = player_render(app.pl, app.sample, CHUNK);
+        UpdateAudioStream(app.stream, app.sample, CHUNK);
+        if (got < CHUNK) { app.playing = 0; break; }
+    }
+}
+
+/* ---- chord diagram */
+static void draw_diagram(const Voicing *v, const char *name, float x, float y, float w) {
+    float h = w * 1.25f;
+    float gx = x + w * 0.18f, gw = w * 0.7f, gy = y + 34, gh = h - 44;
+    text(name, x + (w - text_w(name, 20)) / 2, y, 20, INK);
+    if (!v) { text("(no shape)", x + 4, gy + 10, 14, INK); return; }
+    float sx = gw / 5.0f, fy = gh / 4.0f;
+    for (int s = 0; s < 6; s++) DrawLineEx((Vector2){gx + s * sx, gy}, (Vector2){gx + s * sx, gy + gh}, 1.5f, INK);
+    for (int f = 0; f <= 4; f++) DrawLineEx((Vector2){gx, gy + f * fy}, (Vector2){gx + gw, gy + f * fy}, f == 0 && v->base_fret == 1 ? 5.0f : 1.2f, INK);
+    if (v->base_fret > 1) { char b[8]; sprintf(b, "%dfr", v->base_fret); text(b, x, gy + fy * 0.25f, 14, INK); }
+    if (v->barre) {
+        int lo = 6, hi = -1;
+        for (int s = 0; s < 6; s++) if (v->frets[s] == v->barre && v->fingers[s] == 1) { if (s < lo) lo = s; if (s > hi) hi = s; }
+        if (hi > lo) DrawRectangleRounded((Rectangle){gx + lo * sx - 6, gy + (v->barre - 0.5f) * fy - 6, (hi - lo) * sx + 12, 12}, 1.0f, 6, ACCENT);
+    }
+    for (int s = 0; s < 6; s++) {
+        float cx = gx + s * sx;
+        if (v->frets[s] < 0) text("x", cx - 4, gy - 20, 16, INK);
+        else if (v->frets[s] == 0) DrawCircleLines((int)cx, (int)(gy - 11), 5, INK);
+        else {
+            float cy = gy + (v->frets[s] - 0.5f) * fy;
+            DrawCircle((int)cx, (int)cy, sx * 0.32f, ACCENT);
+            if (v->fingers[s]) { char f[4]; sprintf(f, "%d", v->fingers[s]); text(f, cx - 4, cy - 8, 14, WHITE); }
+        }
+    }
+}
+
+static void draw_page_view(Rectangle area) {
+    DrawRectangleRec(area, (Color){252, 250, 244, 255});
+    if (!app.loaded) {
+        if (app.have_logo) {
+            float sc = fminf(area.width * 0.6f / app.logo.width, area.height * 0.6f / app.logo.height);
+            DrawTextureEx(app.logo, (Vector2){area.x + (area.width - app.logo.width * sc) / 2, area.y + 30}, 0, sc, WHITE);
+        }
+        const char *m = "Open or drop a score: image, PDF or ABC (staff notation, guitar TAB, jianpu or a chord sheet)";
+        text(m, area.x + (area.width - text_w(m, 20)) / 2, area.y + area.height - 80, 20, INK);
+        return;
+    }
+    if (app.npages == 0) {
+        text("Score read from text (ABC): no page image.", area.x + 20, area.y + 20, 20, INK);
+        return;
+    }
+    BeginScissorMode((int)area.x, (int)area.y, (int)area.width, (int)area.height);
+    float y = area.y - app.scroll;
+    int ptick = app.playing ? player_tick(app.pl) : -1;
+    float total = 0;
+    for (int p = 0; p < app.npages; p++) {
+        float sc = (area.width - 20) / app.pages[p].width;
+        DrawTextureEx(app.pages[p], (Vector2){area.x + 10, y}, 0, sc, WHITE);
+        for (int i = 0; i < app.s.nnotes; i++) {
+            const Note *n = &app.s.notes[i];
+            if (n->box.page != p) continue;
+            Rectangle r = {area.x + 10 + n->box.x * sc - 2, y + n->box.y * sc - 2, n->box.w * sc + 4, n->box.h * sc + 4};
+            if (ptick >= n->start && ptick < n->start + n->dur) DrawRectangleRec(r, Fade(HILITE, 0.55f));
+            DrawRectangleLinesEx(r, 1.2f, n->npitch ? NOTEBOX : Fade(NOTEBOX, 0.5f));
+        }
+        for (int i = 0; i < app.s.nchords; i++) {
+            const ChordSym *c = &app.s.chords[i];
+            if (c->box.page != p) continue;
+            DrawRectangleLinesEx((Rectangle){area.x + 10 + c->box.x * sc - 2, y + c->box.y * sc - 2, c->box.w * sc + 4, c->box.h * sc + 4}, 1.5f, CHORDBOX);
+        }
+        y += app.pages[p].height * sc + 16;
+        total += app.pages[p].height * sc + 16;
+    }
+    EndScissorMode();
+    float maxs = total - area.height; if (maxs < 0) maxs = 0;
+    if (CheckCollisionPointRec(GetMousePosition(), area)) app.scroll -= GetMouseWheelMove() * 80;
+    if (app.scroll < 0) app.scroll = 0; if (app.scroll > maxs) app.scroll = maxs;
+}
+
+static void draw_side(Rectangle area) {
+    DrawRectangleRec(area, PANEL);
+    float x = area.x + 14, y = area.y + 10;
+    if (!app.loaded) return;
+    char line[256], k[32];
+    key_name(&app.s, k);
+    snprintf(line, sizeof line, "%s", app.s.title);
+    text(line, x, y, 22, INK); y += 28;
+    snprintf(line, sizeof line, "Key %s   Time %d/%d   %d measures", k, app.s.ts_num, app.s.ts_den, app.s.nmeasures);
+    text(line, x, y, 18, INK); y += 24;
+    const Suggestion *g = &app.sg[app.level];
+    if (g->capo) { snprintf(line, sizeof line, "Capo on fret %d (shapes shown; sounding chord in brackets)", g->capo); text(line, x, y, 17, ACCENT); }
+    else text(app.level == LEVEL_EASY ? "Open chords only" : app.level == LEVEL_NORMAL ? "Barre chords allowed" : "Best-matching chords", x, y, 17, ACCENT);
+    y += 26;
+    /* chord chart: 4 measures per row */
+    int fl = key_prefers_flats(&app.s);
+    float cw = (area.width - 28) / 4.0f, ch = 30;
+    int ptick = app.playing ? player_tick(app.pl) : -1;
+    int si = 0;
+    float chart_bottom = area.y + area.height * 0.55f;
+    for (int m = 0; m < app.s.nmeasures; m++) {
+        float cx = x + (m % 4) * cw, cy = y + (m / 4) * ch;
+        if (cy > chart_bottom) { text("...", x, cy, 18, INK); break; }
+        int a = app.s.mstart[m], b = m + 1 < app.s.nmeasures ? app.s.mstart[m + 1] : app.s.end_tick + 1;
+        int cur = ptick >= a && ptick < b;
+        DrawRectangleRec((Rectangle){cx, cy, cw - 4, ch - 4}, cur ? Fade(HILITE, 0.6f) : (Color){255, 251, 238, 255});
+        DrawRectangleLinesEx((Rectangle){cx, cy, cw - 4, ch - 4}, 1, Fade(INK, 0.4f));
+        char cell[64] = "";
+        for (; si < g->nslots && g->slots[si].start < b; si++) {
+            if (g->slots[si].start < a) continue;
+            char nm[24]; chord_name(g->capo ? &g->slots[si].shape : &g->slots[si].sounding, nm, g->capo ? 0 : fl);
+            if (cell[0]) strcat(cell, " ");
+            strncat(cell, nm, sizeof cell - strlen(cell) - 1);
+        }
+        if (!cell[0]) strcpy(cell, "-");
+        text(cell, cx + 6, cy + 5, 17, INK);
+    }
+    /* diagrams of the chords used */
+    float dy = chart_bottom + 40;
+    Chord uniq[24]; int vi[24], nu = 0;
+    for (int i = 0; i < g->nslots && nu < 24; i++) {
+        if (g->slots[i].shape.root < 0) continue;
+        int dup = 0;
+        for (int j = 0; j < nu; j++) if (uniq[j].root == g->slots[i].shape.root && uniq[j].quality == g->slots[i].shape.quality) dup = 1;
+        if (!dup) { vi[nu] = g->slots[i].voicing; uniq[nu++] = g->slots[i].shape; }
+    }
+    float dw = (area.width - 28) / 5.0f;
+    for (int i = 0; i < nu; i++) {
+        float ddx = x + (i % 5) * dw, ddy = dy + (i / 5) * (dw * 1.35f);
+        if (ddy + dw * 1.25f > area.y + area.height) break;
+        char nm[24]; chord_name(&uniq[i], nm, g->capo ? 0 : fl);
+        draw_diagram(guitar_voicing(&app.db, uniq[i].root, uniq[i].quality, vi[i]), nm, ddx, ddy, dw - 8);
+    }
+}
+
+static void save_dialog(const char *ext_unused, const char *desc_unused) {
+    (void)ext_unused; (void)desc_unused;
+    if (!app.loaded) return;
+    char def[1100];
+    snprintf(def, sizeof def, "%s.mid", app.s.title[0] ? app.s.title : "score");
+    const char *pats[4] = {"*.mid", "*.musicxml", "*.abc", "*.wav"};
+    const char *out = tinyfd_saveFileDialog("Save as MIDI (.mid), MusicXML (.musicxml), ABC (.abc) or audio (.wav)", def, 4, pats, "MIDI, MusicXML, ABC or WAV");
+    if (!out) return;
+    const char *ext = strrchr(out, '.');
+    if (!ext) ext = ".mid";
+    const Suggestion *g = &app.sg[app.level];
+    Chord *ch = malloc(sizeof(Chord) * (g->nslots + 1));
+    int *tk = malloc(sizeof(int) * (g->nslots + 1)), *ln = malloc(sizeof(int) * (g->nslots + 1));
+    int (*vm)[6] = calloc(g->nslots + 1, sizeof *vm);
+    for (int i = 0; i < g->nslots; i++) {
+        ch[i] = g->slots[i].sounding; tk[i] = g->slots[i].start; ln[i] = g->slots[i].len;
+        const Voicing *v = guitar_voicing(&app.db, g->slots[i].shape.root, g->slots[i].shape.quality, g->slots[i].voicing);
+        for (int k = 0; v && k < v->nmidi; k++) vm[i][k] = v->midi[k] + g->capo;
+    }
+    int ok = 0;
+    if (!strcmp(ext, ".mid") || !strcmp(ext, ".midi")) ok = midi_write(&app.s, out, tk, ln, (const int (*)[6])vm, g->nslots);
+    else if (!strcmp(ext, ".musicxml") || !strcmp(ext, ".xml")) ok = musicxml_write(&app.s, out, ch, tk, g->nslots);
+    else if (!strcmp(ext, ".abc")) ok = abc_write(&app.s, out, ch, tk, g->nslots);
+    else if (!strcmp(ext, ".wav")) {
+        Player *p = player_create(NULL, NULL, RATE);
+        player_load(p, &app.s, g, &app.db, app.play_melody, app.play_chords, app.tempo_scale);
+        int frames; float *buf = player_render_all(p, &frames);
+        ok = wav_write(out, buf, frames, RATE);
+        free(buf); player_destroy(p);
+    }
+    snprintf(app.status, sizeof app.status, ok ? "Saved %s" : "Could not save %s", out);
+    free(ch); free(tk); free(ln); free(vm);
+}
+
+int main(int argc, char **argv) {
+    const char *shot = NULL, *file = NULL;
+    app.level = LEVEL_EASY; app.play_melody = 1; app.play_chords = 1; app.tempo_scale = 1.0;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--screenshot") && i + 1 < argc) shot = argv[++i];
+        else if (!strcmp(argv[i], "--level") && i + 1 < argc) { i++; app.level = !strcmp(argv[i], "normal") ? LEVEL_NORMAL : !strcmp(argv[i], "difficult") ? LEVEL_HARD : LEVEL_EASY; }
+        else file = argv[i];
+    }
+    sc_init_paths(argv[0]);
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_WINDOW_HIGHDPI | (shot ? FLAG_WINDOW_HIDDEN : 0));
+    SetTraceLogLevel(LOG_WARNING);
+    InitWindow(1440, 880, "Chords Maker");
+    SetTargetFPS(60);
+    char path[1100];
+    if (sc_find_data("logo.png", path, sizeof path)) {
+        Image ic = LoadImage(path);
+        if (ic.data) {
+            ImageFormat(&ic, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+            app.logo = LoadTextureFromImage(ic); app.have_logo = 1;
+            SetTextureFilter(app.logo, TEXTURE_FILTER_BILINEAR);
+            Image small = ImageCopy(ic); ImageResize(&small, 64, 57);
+            SetWindowIcon(small);
+            UnloadImage(small); UnloadImage(ic);
+        }
+    }
+    if (sc_find_data("fonts/DejaVuSans.ttf", path, sizeof path)) {
+        app.font = LoadFontEx(path, 40, NULL, 0);
+        if (app.font.texture.id) { app.have_font = 1; SetTextureFilter(app.font.texture, TEXTURE_FILTER_BILINEAR); }
+    }
+    if (!guitar_load_default(&app.db, argv[0])) snprintf(app.status, sizeof app.status, "chord database not found (data/chords-db-guitar.json)");
+    if (!shot) {
+        InitAudioDevice();
+        app.audio_ok = IsAudioDeviceReady();
+        if (app.audio_ok) {
+            SetAudioStreamBufferSizeDefault(CHUNK);
+            app.stream = LoadAudioStream(RATE, 32, 2);
+        }
+    }
+    app.pl = player_create(NULL, argv[0], RATE);
+    if (!app.status[0]) snprintf(app.status, sizeof app.status, "Ready. Playback voice: %s", player_voice_name(app.pl));
+    if (file) open_file(file);
+
+    int frames = 0;
+    while (!WindowShouldClose()) {
+        if (IsFileDropped()) {
+            FilePathList fl = LoadDroppedFiles();
+            if (fl.count) open_file(fl.paths[0]);
+            UnloadDroppedFiles(fl);
+        }
+        feed_audio();
+        int W = GetScreenWidth(), H = GetScreenHeight();
+        BeginDrawing();
+        ClearBackground(BG);
+        /* toolbar */
+        DrawRectangle(0, 0, W, 54, PANEL);
+        float bx = 10;
+        if (app.have_logo) { DrawTextureEx(app.logo, (Vector2){bx, 4}, 0, 46.0f / app.logo.height, WHITE); bx += 58; }
+        if (button("Open...", bx, 10, 90, 34, 0)) {
+            const char *pats[] = {"*.png", "*.jpg", "*.jpeg", "*.bmp", "*.pdf", "*.abc"};
+            const char *f = tinyfd_openFileDialog("Open a score", "", 6, pats, "Scores (images, PDF, ABC)", 0);
+            if (f) open_file(f);
+        }
+        bx += 100;
+        if (button(app.playing ? "Stop" : "Play", bx, 10, 80, 34, app.playing)) { if (app.playing) stop(); else start_playback(); }
+        bx += 90;
+        if (button("Melody", bx, 10, 84, 34, app.play_melody)) { app.play_melody = !app.play_melody; if (app.playing) start_playback(); }
+        bx += 90;
+        if (button("Chords", bx, 10, 84, 34, app.play_chords)) { app.play_chords = !app.play_chords; if (app.playing) start_playback(); }
+        bx += 100;
+        for (int l = 0; l < NLEVELS; l++) {
+            static const char *L[] = {"Easy", "Normal", "Difficult"};
+            if (button(L[l], bx, 10, 92, 34, app.level == l)) { app.level = l; if (app.playing) start_playback(); }
+            bx += 96;
+        }
+        bx += 10;
+        if (button("-", bx, 10, 30, 34, 0) && app.loaded) { app.transpose--; score_transpose(&app.s, -1); analyse(); }
+        char tr[32]; snprintf(tr, sizeof tr, "Key %+d", app.transpose);
+        text(tr, bx + 36, 18, 17, INK);
+        if (button("+", bx + 98, 10, 30, 34, 0) && app.loaded) { app.transpose++; score_transpose(&app.s, 1); analyse(); }
+        bx += 140;
+        char tp[32]; snprintf(tp, sizeof tp, "%d%%", (int)lround(app.tempo_scale * 100));
+        if (button("<", bx, 10, 26, 34, 0) && app.tempo_scale > 0.3) app.tempo_scale -= 0.1;
+        text(tp, bx + 32, 18, 17, INK);
+        if (button(">", bx + 80, 10, 26, 34, 0) && app.tempo_scale < 2.0) app.tempo_scale += 0.1;
+        bx += 116;
+        static const char *NT[] = {"Auto", "Staff", "TAB", "Jianpu", "Chords"};
+        if (button(NT[app.notation], bx, 10, 84, 34, app.notation != 0)) { app.notation = (app.notation + 1) % 5; if (app.path[0]) open_file(app.path); }
+        bx += 92;
+        float ex = W - 110.0f;
+        if (ex < bx) ex = bx;
+        if (button("Save as...", ex, 10, 100, 34, 0)) save_dialog(NULL, NULL);
+        /* panes */
+        float side = W * 0.38f; if (side < 420) side = 420;
+        draw_page_view((Rectangle){0, 56, W - side, H - 56 - 28});
+        draw_side((Rectangle){W - side, 56, side, H - 56 - 28});
+        DrawRectangle(0, H - 28, W, 28, PANEL);
+        text(app.status, 10, H - 24, 17, INK);
+        EndDrawing();
+        if (shot && ++frames >= 3) {
+            Image im = LoadImageFromScreen();
+            ExportImage(im, shot);
+            UnloadImage(im);
+            break;
+        }
+    }
+    stop();
+    if (app.audio_ok) { UnloadAudioStream(app.stream); CloseAudioDevice(); }
+    player_destroy(app.pl);
+    CloseWindow();
+    return 0;
+}

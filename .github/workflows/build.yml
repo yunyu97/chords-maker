@@ -1,0 +1,149 @@
+name: build
+
+# Builds Chords Maker on Windows, Linux and macOS, self-tests every build, and
+# publishes the installers when a version tag (v*) is pushed.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake p7zip-full xvfb \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev libgl1-mesa-dri \
+            lilypond fonts-freefont-ttf
+      - name: Piano SoundFont (CC0)
+        run: sh packaging/fetch-soundfont.sh data/piano.sf2
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j
+      - name: Self-test (command line)
+        run: sh tests/selftest.sh build/chords-maker-cli
+      - name: Recognition and chord accuracy on the test corpus
+        run: |
+          sh tests/run_tests.sh "$PWD/build/sctool" lilypond "$PWD/build/test-out" \
+             "$PWD/data/fonts/DejaVuSans.ttf" /usr/share/fonts/truetype/freefont/FreeSans.ttf
+          build/sctool check build/test-out/results.tsv | tee build/test-out/summary.txt
+          cat build/test-out/results.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Self-test (window screenshot)
+        run: |
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -s "-screen 0 1600x1000x24" \
+            build/chords-maker --screenshot build/screenshot.png --level easy examples/happy-birthday-staff-chords.png
+          test -s build/screenshot.png
+      - name: Package
+        run: |
+          cmake --install build --prefix dist/ChordsMaker
+          cp packaging/linux/chords-maker.desktop dist/ChordsMaker/
+          tar -C dist -czf ChordsMaker-linux-x86_64.tar.gz ChordsMaker
+          dist/ChordsMaker/chords-maker-cli examples/twinkle-jianpu.png > /dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            ChordsMaker-linux-x86_64.tar.gz
+            build/screenshot.png
+            build/test-out/results.md
+            build/test-out/results.tsv
+            build/test-out/summary.txt
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Piano SoundFont (CC0)
+        shell: bash
+        run: sh packaging/fetch-soundfont.sh data/piano.sf2
+      - name: Build
+        run: |
+          cmake -B build -A x64
+          cmake --build build --config Release -j
+      - name: Self-test (command line)
+        shell: bash
+        run: sh tests/selftest.sh build/Release/chords-maker-cli.exe
+      - name: Package (portable zip and installer)
+        shell: pwsh
+        run: |
+          cmake --install build --config Release --prefix dist/ChordsMaker
+          Copy-Item build/chords-maker.ico dist/
+          Compress-Archive -Path dist/ChordsMaker/* -DestinationPath ChordsMaker-windows-portable.zip
+          $ver = (Select-String -Path CMakeLists.txt -Pattern 'project\(ChordsMaker VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DSrcDir=$PWD\dist\ChordsMaker" "/DAppVersion=$ver" /O"$PWD" packaging\windows\installer.iss
+      - name: Self-test (install, run, uninstall)
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP\ChordsMakerTest"
+          Start-Process -Wait -FilePath .\ChordsMaker-windows-setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/DIR=$dir"
+          if (!(Test-Path "$dir\chords-maker.exe")) { throw "not installed" }
+          & "$dir\chords-maker-cli.exe" --level easy examples\happy-birthday-staff-chords.pdf
+          if ($LASTEXITCODE -ne 0) { throw "installed CLI failed" }
+          Start-Process -Wait -FilePath "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART"
+          Start-Sleep -Seconds 3
+          if (Test-Path "$dir\chords-maker.exe") { throw "uninstall left files" }
+          Write-Host "install / run / uninstall OK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            ChordsMaker-windows-setup.exe
+            ChordsMaker-windows-portable.zip
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: brew install p7zip || true
+      - name: Piano SoundFont (CC0)
+        run: sh packaging/fetch-soundfont.sh data/piano.sf2
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j
+      - name: Self-test (command line)
+        run: sh tests/selftest.sh build/chords-maker-cli
+      - name: Package
+        run: |
+          APP=build/chords-maker.app
+          cp -R data "$APP/Contents/MacOS/data"
+          cp assets/logo.png "$APP/Contents/MacOS/data/"
+          cp build/pdfium/lib/libpdfium.dylib "$APP/Contents/MacOS/"
+          mkdir -p dist/ChordsMaker
+          cp -R "$APP" dist/ChordsMaker/ChordsMaker.app
+          cp build/chords-maker-cli build/pdfium/lib/libpdfium.dylib dist/ChordsMaker/
+          cp -R data dist/ChordsMaker/data
+          cp README.md LICENSE THIRD_PARTY_NOTICES.md dist/ChordsMaker/
+          (cd dist && zip -qry ../ChordsMaker-macos.zip ChordsMaker)
+          dist/ChordsMaker/chords-maker-cli examples/twinkle-jianpu.png > /dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: ChordsMaker-macos.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --title "Chords Maker $GITHUB_REF_NAME" --notes-file artifacts/linux/build/test-out/results.md \
+            artifacts/windows/ChordsMaker-windows-setup.exe artifacts/windows/ChordsMaker-windows-portable.zip \
+            artifacts/linux/ChordsMaker-linux-x86_64.tar.gz artifacts/macos/ChordsMaker-macos.zip

@@ -1,0 +1,138 @@
+<p align="center"><img src="assets/logo.png" width="220" alt="Chords Maker logo"></p>
+
+# Chords Maker
+
+**Read sheet music, hear it on a piano, and get acoustic-guitar chords at three difficulty levels.**
+
+Chords Maker is a desktop app written in C. Open a score as a photo, scan, PDF or ABC file. It reads
+the notes and rhythm, plays them back with a piano sound, and suggests guitar chords for
+every measure, with fingering diagrams:
+
+| Level | Chords it may use |
+|---|---|
+| **Easy** | open chords only, no barre chords. It finds a capo position when that makes the song playable with open shapes. |
+| **Normal** | common barre chords are allowed (F, B, Bm, ...), plus triads, sevenths and sus chords |
+| **Difficult** | the best-matching chord for the music (sixths, add9, ninths, half-diminished, ...), whatever the fingering |
+
+It reads four kinds of notation:
+
+* **common staff notation** (treble or bass clef, key and time signatures, notes from whole to sixteenth, dots, ties, rests, accidentals; on piano scores, the lower staff is used as harmony),
+* **chord names**, printed above a staff, above 简谱, or on a chord sheet with lyrics,
+* **guitar TAB**, alone or under a staff,
+* **简谱 (jianpu, numbered notation)**: `1=G` keys, octave dots, underlines, dashes, dotted notes, sharps and flats.
+
+When the score already prints chord names, they are read and become the starting point for each difficulty level. Easy and normal simplify them; difficult keeps them.
+
+![Chords Maker window](docs/screenshot.png)
+
+## Download
+
+Installers are on the [Releases](../../releases) page:
+
+* **Windows**: `Chords Maker-windows-setup.exe` (installer) or `Chords Maker-windows-portable.zip`
+* **Linux**: `Chords Maker-linux-x86_64.tar.gz` (run `Chords Maker/chords-maker`)
+* **macOS**: `Chords Maker-macos.zip`. The app is not notarised: on first launch, open
+  *System Settings > Privacy & Security* and click *Open Anyway*.
+
+## Using it
+
+**Window**: click *Open...* or drop a file on the window. Recognised notes are boxed in green and printed chord names in blue. You can then:
+
+* choose *Easy*, *Normal* or *Difficult* to see the chord chart and the diagrams,
+* use *Play* to hear the melody (piano) and the chords (strummed guitar). *Melody* and *Chords* turn each part on or off,
+* use *Key* to transpose and the `<` `>` buttons to change the tempo,
+* use the notation button (*Auto*, *Staff*, *TAB*, *Jianpu*, *Chords*) to force a reader when auto-detection picks the wrong one,
+* use *Save as...* to export MIDI, MusicXML (opens in MuseScore), ABC or a WAV recording.
+
+**Command line**: run `chords-maker-cli [options] <file>`.
+
+```
+chords-maker-cli song.png                       # key, metre, and chords at all three levels
+chords-maker-cli --level easy --diagrams song.pdf
+chords-maker-cli --notes jianpu.jpg             # list the notes it read
+chords-maker-cli --play --with-chords song.png  # listen
+chords-maker-cli --midi out.mid --musicxml out.musicxml --wav out.wav --level normal song.png
+chords-maker-cli --transpose -2 song.abc        # transpose before choosing chords
+chords-maker-cli --type jianpu page.png         # force a notation reader
+```
+
+Example output (the bundled `examples/happy-birthday-staff-chords.png`):
+
+```
+Key:       G major (key signature: 1 sharps)
+Time:      3/4 (inferred), 9 measures (with pickup), tempo 100
+Notes:     25 notes, 0 rests, 9 printed chord symbols
+
+== easy chords ==  (open chords only)
+ m1   | N.C.          | G             | D             | %             |
+ m5   | G             | %             | C             | G             |
+```
+
+## How it works
+
+Everything except the build tooling is C11.
+
+1. **Page reading** (`src/image.c`, `src/ip.c`): stb_image loads images and PDFium renders PDF pages at 300 dpi. Each page is binarised (Otsu), cleaned of specks and straightened by up to ±4°.
+2. **Staff notation** (`src/staff.c`): staff lines are found from long horizontal runs and grouped as 5 lines (staff) or 6 lines (TAB), then erased where no symbol crosses them. The reader then finds:
+   * filled noteheads with a box-fill test,
+   * hollow noteheads as enclosed holes,
+   * stems, beams and flags from vertical and horizontal runs,
+   * dots, rests, accidentals and the clef, key signature and bar lines from connected components.
+
+   Pitches come from the staff position, the key signature and accidentals that last to the bar line. The metre comes from the note values in each measure.
+3. **Glyph OCR** (`src/ocr.c`): it reads chord names, fret numbers and 简谱 digits. Templates are rendered at start-up from bundled open fonts with stb_truetype. Glyphs are matched on a 16×16 ink grid. Chord names are decoded against a chord grammar (root, accidental, suffix, slash bass), which corrects most single-letter confusions.
+4. **TAB** (`src/tab.c`) and **简谱** (`src/jianpu.c`): the digits are read with the same OCR, then mapped to string and fret, or to a scale degree with its octave, underline and dash marks.
+5. **Harmony** (`src/theory.c`):
+   * The key comes from Krumhansl–Schmuckler correlation with the Krumhansl & Kessler profiles, steered by the key signature.
+   * Chord fitting scores the chords for each half-measure (template matching after Pardo & Birmingham) and adds a diatonic prior. A Viterbi pass over the whole song keeps the harmonic rhythm steady and prefers common progressions.
+   * Each level has its own chord vocabulary. Guitar shapes and fingerings come from the [chords-db](https://github.com/tombatossals/chords-db) database; a shape counts as *open* when it is at the nut, has no barre and no fret above 3.
+6. **Sound** (`src/player.c`): the melody plays through TinySoundFont with the CC0 *Upright Piano KW* SoundFont from FreePats; without it, a small built-in piano model plays instead. Chords are strummed with Karplus–Strong string synthesis using the voicing shown in the diagram. Output goes through raylib (window) or miniaudio (command line).
+
+No C library for symbolic music theory exists (the open ones are C++, Python or JavaScript), so these
+published methods are implemented here. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+for every library and data file and its licence.
+
+## Accuracy
+
+Every build runs the test corpus in CI (`tests/run_tests.sh`). The corpus has 14 tunes: public-domain
+songs (*Happy Birthday*, *Amazing Grace*, *Oh! Susanna*, *When the Saints*, *Greensleeves*, *Auld Lang
+Syne*, *Jingle Bells*, *Ode to Joy*, *Twinkle Twinkle*) and five short pop-style studies written for this
+project on common pop progressions:
+
+* I–V–vi–IV
+* vi–IV–I–V
+* I–vi–IV–V
+* i–VI–III–VII
+* a 12-bar blues with seventh chords
+
+The keys are C, G, D, A, E, F, B♭, E♭, A minor and F♯ minor, in 3/4, 4/4 and 6/8.
+Each tune is engraved with LilyPond as staff, staff with chord names, staff with TAB and TAB alone. It is also drawn as 简谱 in two fonts and as a chord sheet. Simulated phone or scanner captures add rotation, blur, noise and uneven light.
+
+"Notes" counts a note as right only when both its pitch and its duration are right, after aligning the read sequence with the truth. For TAB alone it counts pitch only, because plain TAB has no rhythm. For chord sheets it counts chord names read. "Chords" is the share of beats where the suggested chord has the same root and third as the reference chords of a common arrangement (the MIREX *majmin* measure). It is computed on the true melody, without printed chord names.
+
+RESULTS_TABLE
+
+What these numbers mean, and the known limits:
+
+* The engraved test pages are clean. Real scans of old prints, handwriting, several voices on one staff, lyrics touching notes, tuplets and repeats (not expanded) are beyond this version.
+* TAB without rhythm marks gives pitches only. Durations are then estimated from the spacing.
+* The chord measure compares with one reference arrangement. Another valid choice (for example *Em* instead of *C* under a melody note E) counts as a miss.
+* The easy level may move the song with a capo and replace a chord by an open relative (F → Fmaj7, Bm → Bm7).
+
+## Building from source
+
+You need CMake 3.16 or newer and a C compiler (MSVC, GCC or Clang). On Linux, also install the X11 and GL headers:
+`sudo apt install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev`.
+
+```
+sh packaging/fetch-soundfont.sh data/piano.sf2   # optional: the CC0 piano (needs 7z)
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+build/chords-maker-cli examples/twinkle-jianpu.png
+```
+
+CMake downloads raylib 5.5 and a prebuilt PDFium. Use `-DSC_PDF=OFF` to build without PDF support and `-DSC_GUI=OFF` to build only the command-line tool. The installers, the test run and the release are all built by `.github/workflows/build.yml`.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE). Third-party components and data keep their own licences; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

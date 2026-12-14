@@ -1,0 +1,8 @@
+build/
+build-*/
+data/piano.sf2
+*.exe
+*.o
+*.pdb
+*.lib
+tests/out/
