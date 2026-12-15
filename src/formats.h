@@ -17,7 +17,8 @@ int musicxml_write(const Score *s, const char *path, const ScChord *chords, cons
 
 /* LilyPond source used to engrave test scores.
  * style: 0 = staff only, 1 = staff + chord names, 2 = staff + TAB, 3 = TAB only, 4 = staff with numeric time sig only,
- * 5 = voice staff with a piano accompaniment made from the chord symbols */
+ * 5 = voice staff with a piano accompaniment made from the chord symbols,
+ * 6 = staff + chord names with guitar chord diagrams under them */
 int lilypond_write(const Score *s, const char *path, int style);
 
 int wav_write(const char *path, const float *stereo, int frames, int rate);

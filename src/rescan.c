@@ -26,6 +26,13 @@ static int measure_good(const Score *s, int m) {
     return 0;
 }
 
+/* notes that sound (not rests) in measure m, or in the whole score (m < 0) */
+static int sounded(const Score *s, int m) {
+    int n = 0;
+    for (int i = 0; i < s->nnotes; i++) if (s->notes[i].npitch && (m < 0 || s->notes[i].measure == m)) n++;
+    return n;
+}
+
 int score_bad_measures(const Score *s) {
     int n = 0;
     for (int m = 0; m < s->nmeasures; m++) if (!measure_good(s, m)) n++;
@@ -100,11 +107,13 @@ int score_rescan(const char *path, int notation, Score *s, char *msg, int msglen
         }
         if (ok && alt.src == s->src && alt.nmeasures == s->nmeasures && score_measure_len(&alt) == score_measure_len(s)) {
             for (int m = 0; m < s->nmeasures; m++)
-                if (!measure_good(s, m) && measure_good(&alt, m)) { take_measure(s, &alt, m); fixed++; }
+                /* a measure that adds up only because the reading filled a gap with a rest has
+                   lost notes: take a measure only when it has at least as many notes */
+                if (!measure_good(s, m) && measure_good(&alt, m) && sounded(&alt, m) >= sounded(s, m)) { take_measure(s, &alt, m); fixed++; }
         } else if (ok && alt.src == s->src) {
             /* a reading that found other bar lines: take it whole when more of its measures add up */
             int good_s = s->nmeasures - score_bad_measures(s), good_a = alt.nmeasures - score_bad_measures(&alt);
-            if (good_a > good_s) { fixed += good_a - good_s; whole = 1; adopt_reading(s, &alt); }
+            if (good_a > good_s && sounded(&alt, -1) >= sounded(s, -1)) { fixed += good_a - good_s; whole = 1; adopt_reading(s, &alt); }
         }
         score_free(&alt);
     }

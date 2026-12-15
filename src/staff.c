@@ -768,6 +768,24 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
             int len = (int)(b2 - hd->cy);
             if (bin_get(nb, x, (int)(hd->cy + 0.35 * d)) && len > best_dn) { best_dn = len; bx_dn = x; tip_dn = b2; }
         }
+        /* a stem is a thin straight line: the zigzag of a quarter rest is wide and wanders */
+        for (int dir = 1; dir >= -1; dir -= 2) {
+            int len = dir == 1 ? best_up : best_dn, sx = dir == 1 ? bx_up : bx_dn;
+            if (len < 2.2 * d) continue;
+            int wide = 0, n = 0;
+            static const double FR[4] = {0.3, 0.42, 0.54, 0.66};   /* the middle: clear of head, beams and flags */
+            for (int k = 0; k < 4; k++) {
+                double off = 0.6 * d + FR[k] * (len - 0.6 * d);
+                int y = (int)(dir == 1 ? hd->cy - off : hd->cy + off);
+                if (!bin_get(nb, sx, y)) continue;
+                int l, r; hrun_len(nb, sx, y, &l, &r);
+                n++; if (r - l + 1 > 0.42 * d) wide++;
+            }
+            if (n >= 3 && wide >= 3) {
+                if (dbg() > 1) fprintf(stderr, "  not a stem (wide, wandering) at head %.0f,%.0f\n", hd->cx, hd->cy);
+                if (dir == 1) best_up = 0; else best_dn = 0;
+            }
+        }
         if (best_up >= 2.2 * d && best_up >= best_dn) { hd->stem = 1; hd->stem_x = bx_up; hd->stem_tip = tip_up; }
         else if (best_dn >= 2.2 * d) { hd->stem = -1; hd->stem_x = bx_dn; hd->stem_tip = tip_dn; }
         if (hd->stem && !hd->hollow) {

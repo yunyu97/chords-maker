@@ -237,7 +237,7 @@ static int do_check(const char *path) {
     FILE *f = fopen(path, "r");
     if (!f) return 1;
     char line[2048];
-    const char *kinds[] = {"staff", "staff(scan)", "staff(scan+rescan)", "staff(pdf)", "staff(+chords)", "staff(+piano)", "tab(staff+tab)", "tab(tab)", "jianpu", "jianpu(font2)", "jianpu(scan)", "jianpu(scan+rescan)", "chords"};
+    const char *kinds[] = {"staff", "staff(scan)", "staff(scan+rescan)", "staff(pdf)", "staff(+chords)", "staff(+diagrams)", "staff(+piano)", "tab(staff+tab)", "tab(tab)", "jianpu", "jianpu(font2)", "jianpu(scan)", "jianpu(scan+rescan)", "chords"};
     enum { NK = sizeof kinds / sizeof kinds[0] };
     double sum[NK] = {0}, pr[NK] = {0}, prt[NK] = {0}; int cnt[NK] = {0}, fails = 0;
     int ord_tot[2] = {0}, ord_ok[2] = {0};   /* [1]: clean staff images and PDFs (gated) */
@@ -271,7 +271,9 @@ static int do_check(const char *path) {
         if (!cnt[i]) continue;
         double mean = sum[i] / cnt[i];
         int gated = !strstr(kinds[i], "scan");
-        printf("%-16s %3d files  mean %.1f%%%s\n", kinds[i], cnt[i], 100 * mean, gated ? (mean < 0.8 ? "  FAIL (< 80%)" : "") : "  (not gated)");
+        char prs[48] = "";
+        if (prt[i] > 0) snprintf(prs, sizeof prs, "  chord names %d/%d", (int)pr[i], (int)prt[i]);
+        printf("%-16s %3d files  mean %.1f%%%s%s\n", kinds[i], cnt[i], 100 * mean, prs, gated ? (mean < 0.8 ? "  FAIL (< 80%)" : "") : "  (not gated)");
         if (gated && mean < 0.8) bad = 1;
     }
     if (ord_tot[1]) {

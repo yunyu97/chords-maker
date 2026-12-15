@@ -9,8 +9,9 @@ mkdir -p "$OUT"
 for abc in tests/songs/*.abc; do
   name=$(basename "$abc" .abc)
   d="$OUT/$name"; mkdir -p "$d"
-  # staff notation, staff with chord names, staff + TAB, TAB alone, voice over a piano part
-  for style in 0 1 2 3 5; do
+  # staff notation, staff with chord names, staff + TAB, TAB alone, voice over a piano part,
+  # staff with chord names and chord diagrams
+  for style in 0 1 2 3 5 6; do
     "$SCTOOL" ly "$abc" "$d/s$style.ly" $style
     (cd "$d" && "$LY" -s --png -dresolution=300 -o "s$style" "s$style.ly" >/dev/null 2>&1 || true)
     [ -f "$d/s$style.png" ] || [ -f "$d/s$style-page1.png" ] && true
@@ -27,6 +28,7 @@ for abc in tests/songs/*.abc; do
   "$SCTOOL" eval "$abc" "$d/s0_scan.jpg" staff "$name(scan+rescan)" --rescan >> "$OUT/results.tsv"
   [ -f "$d/s0pdf.pdf" ] && "$SCTOOL" eval "$abc" "$d/s0pdf.pdf" staff "$name(pdf)" >> "$OUT/results.tsv" || true
   "$SCTOOL" eval "$abc" "$d/s1.png" staff "$name(+chords)" --printed >> "$OUT/results.tsv"
+  "$SCTOOL" eval "$abc" "$d/s6.png" staff "$name(+diagrams)" --printed >> "$OUT/results.tsv"
   "$SCTOOL" eval "$abc" "$d/s5.png" staff "$name(+piano)" >> "$OUT/results.tsv"
   "$SCTOOL" eval "$abc" "$d/s2.png" tab "$name(staff+tab)" >> "$OUT/results.tsv"
   "$SCTOOL" eval "$abc" "$d/s3.png" tab "$name(tab)" >> "$OUT/results.tsv"

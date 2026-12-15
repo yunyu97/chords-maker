@@ -356,12 +356,13 @@ int lilypond_write(const Score *s, const char *path, int style) {
     const char *kn = (s->key_fifths >= 6) ? (const char *[]){"c","cis","d","dis","e","eis","fis","g","gis","a","ais","b"}[tonic]
                    : (flats ? KF[tonic] : KS[tonic]);
     fprintf(f, "\\version \"2.24.0\"\n\\header { title = \"%s\" tagline = ##f }\n", s->title);
+    if (style == 6) fputs("\\include \"predefined-guitar-fretboards.ly\"\n", f);
     fprintf(f, "\\paper { indent = 0 }\n");
     fprintf(f, "melody = {\n  \\key %s \\%s \\time %d/%d %s\n  ", kn, s->key_minor ? "minor" : "major", s->ts_num, s->ts_den,
             (style == 4 || style == 2 || style == 3) ? "\\numericTimeSignature" : "");
     ly_notes(f, s, flats, 0);
     fputs("}\n", f);
-    if (style == 1) {
+    if (style == 1 || style == 6) {
         fputs("harm = \\chordmode {\n  ", f);
         int ml = score_measure_len(s);
         if (s->pickup) { char d[8]; ly_dur_piece(s->pickup, d); fprintf(f, "\\partial %s ", d); }
@@ -411,7 +412,8 @@ int lilypond_write(const Score *s, const char *path, int style) {
         }
     }
     fputs("\\score {\n  <<\n", f);
-    if (style == 1) fputs("    \\new ChordNames \\harm\n", f);
+    if (style == 1 || style == 6) fputs("    \\new ChordNames \\harm\n", f);
+    if (style == 6) fputs("    \\new FretBoards \\harm\n", f);   /* chord diagrams under the names, as in song books */
     if (style == 2) {
         fputs("    \\new StaffGroup <<\n      \\new Staff { \\clef \"treble_8\" \\melody }\n"
               "      \\new TabStaff { \\melody }\n    >>\n", f);

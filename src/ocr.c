@@ -316,6 +316,61 @@ static int collect_glyphs(const Comp *c, int nc, int x0, int y0, int x1, int y1,
 
 static int words_to_chords_line(const Bin *b, const int *labels, Glyph *g, int n, OcrWord *out, int max, float maxcost);
 
+/* chord diagrams (fretboard grids) found under the chord names of the current staff:
+   a name right above one is almost surely a chord, so it may match less strictly */
+typedef struct { int x0, y0, x1, y1; } DiagRect;
+static DiagRect g_diag[64]; static int g_ndiag;
+
+static int above_diagram(int x0, int x1, int ybot, int h) {
+    for (int k = 0; k < g_ndiag; k++)
+        if (x0 < g_diag[k].x1 && x1 > g_diag[k].x0 && g_diag[k].y0 >= ybot - h && g_diag[k].y0 - ybot < 1.2 * h) return 1;
+    return 0;
+}
+
+/* glyph g cut at the given columns (cuts[0..np-2]) into np parts, each tightened to its ink */
+static int cut_glyph(const Bin *b, const int *labels, const Glyph *g, const int *cuts, int np, Glyph *out) {
+    int cut[6]; cut[0] = g->x0; cut[np] = g->x1 + 1;
+    for (int p = 1; p < np; p++) cut[p] = cuts[p - 1];
+    for (int p = 0; p < np; p++) {
+        if (cut[p + 1] - 1 < cut[p]) return 0;
+        out[p] = *g; out[p].x0 = cut[p]; out[p].x1 = cut[p + 1] - 1;
+        int y0 = out[p].y1, y1 = out[p].y0;
+        for (int y = g->y0; y <= g->y1; y++)
+            for (int x = out[p].x0; x <= out[p].x1; x++) {
+                if (!BIN(b, x, y)) continue;
+                int l = labels[(size_t)y * b->w + x], in = 0;
+                for (int k = 0; k < g->nid; k++) if (g->ids[k] == l) in = 1;
+                if (in) { if (y < y0) y0 = y; if (y > y1) y1 = y; }
+            }
+        if (y1 < y0) return 0;
+        out[p].y0 = y0; out[p].y1 = y1;
+        glyph_classify(b, labels, &out[p]);
+    }
+    return 1;
+}
+
+/* columns where glyph g is thin: places letters printed touching could be cut apart */
+static int thin_columns(const Bin *b, const int *labels, const Glyph *g, int *xs, int max) {
+    int w = g->x1 - g->x0 + 1, h = g->y1 - g->y0 + 1, n = 0;
+    int *ink = calloc(w, sizeof(int));
+    for (int x = 0; x < w; x++)
+        for (int y = g->y0; y <= g->y1; y++) {
+            int X = g->x0 + x;
+            if (!BIN(b, X, y)) continue;
+            int l = labels[(size_t)y * b->w + X];
+            for (int k = 0; k < g->nid; k++) if (g->ids[k] == l) { ink[x]++; break; }
+        }
+    for (int x = (int)(0.12 * w); x < (int)(0.88 * w) && n < max; x++) {
+        if (ink[x] > 0.45 * h) continue;
+        int lmin = (x == 0 || ink[x] <= ink[x - 1]) && (x + 1 >= w || ink[x] <= ink[x + 1]);
+        if (!lmin) continue;
+        if (n > 0 && g->x0 + x - xs[n - 1] < 3) { if (ink[x] < ink[xs[n - 1] - g->x0]) xs[n - 1] = g->x0 + x; continue; }
+        xs[n++] = g->x0 + x;
+    }
+    free(ink);
+    return n;
+}
+
 /* glyphs from several text lines: split into lines first (by vertical position) */
 static int words_to_chords(const Bin *b, const int *labels, Glyph *g, int n, OcrWord *out, int max, float maxcost) {
     if (n <= 0) return 0;
@@ -364,13 +419,59 @@ static int words_to_chords_line(const Bin *b, const int *labels, Glyph *g, int n
             char text[64];
             float cost = decode_chord(&g[i], len, text, sizeof text);
             ScChord ch;
-            if (cost < maxcost && parse_decoded(text, &ch)) {
+            int wx0 = g[i].x0, wx1 = g[j - 1].x1, wy1 = g[i].y1;
+            for (int k = i; k < j; k++) if (g[k].y1 > wy1) wy1 = g[k].y1;
+            int over_diag = above_diagram(wx0, wx1, wy1, hmax);
+            float mc = over_diag ? maxcost * 2.2f : maxcost;
+            /* names over a diagram are matched less strictly, so their split readings are always
+               compared too (a "C/" printed touching must not pass as some other chord) */
+            if (over_diag || !(cost < mc && parse_decoded(text, &ch))) {
+                /* letters printed touching ("sus", "m/"): cut a wide glyph at thin columns, in
+                   every way that gives letter-sized parts, and keep the best reading */
+                Glyph cur[16]; int cn = len;
+                for (int k = 0; k < len; k++) cur[k] = g[i + k];
+                for (int round = 0; round < 2; round++) {
+                    float bestc = cost; Glyph bestg[16]; int bestn = 0; char bestt[64] = "";
+                    for (int k = 0; k < cn; k++) {
+                        int w = cur[k].x1 - cur[k].x0 + 1, h = cur[k].y1 - cur[k].y0 + 1;
+                        if (w < 0.7 * h || h < hmax * 0.35) continue;
+                        int xs[12], nx = thin_columns(b, labels, &cur[k], xs, 12);
+                        for (int a1 = 0; a1 < nx; a1++)
+                            for (int a2 = a1; a2 <= nx; a2++) {   /* a2 == nx: one cut only */
+                                int cuts[2], np = 2; cuts[0] = xs[a1];
+                                if (a2 < nx) { if (a2 == a1) continue; cuts[1] = xs[a2]; np = 3; }
+                                int okw = 1, prev = cur[k].x0;
+                                for (int q = 0; q < np - 1; q++) { if (cuts[q] - prev < 0.3 * h) okw = 0; prev = cuts[q]; }
+                                if (cur[k].x1 + 1 - prev < 0.3 * h || !okw) continue;
+                                if (cn - 1 + np > 9) continue;
+                                Glyph tg[16]; int tn = 0;
+                                for (int q = 0; q < k; q++) tg[tn++] = cur[q];
+                                if (!cut_glyph(b, labels, &cur[k], cuts, np, tg + tn)) continue;
+                                tn += np;
+                                for (int q = k + 1; q < cn; q++) tg[tn++] = cur[q];
+                                char t2[64]; ScChord c2;
+                                float cc = decode_chord(tg, tn, t2, sizeof t2);
+                                if (cc < bestc && parse_decoded(t2, &c2)) { bestc = cc; memcpy(bestg, tg, sizeof(Glyph) * tn); bestn = tn; snprintf(bestt, sizeof bestt, "%s", t2); }
+                            }
+                    }
+                    if (!bestn) break;
+                    if (getenv("SC_DEBUG") && atoi(getenv("SC_DEBUG")) > 1) fprintf(stderr, "    split word at %d,%d -> '%s' cost %.1f\n", g[i].x0, g[i].y0, bestt, bestc);
+                    cost = bestc; snprintf(text, sizeof text, "%s", bestt);
+                    memcpy(cur, bestg, sizeof(Glyph) * bestn); cn = bestn;
+                    if (cost < mc && !over_diag) break;
+                }
+            }
+            if (cost < mc && parse_decoded(text, &ch)) {
                 OcrWord *w = &out[nw++];
                 w->x0 = g[i].x0; w->x1 = g[j - 1].x1; w->y0 = g[i].y0; w->y1 = g[i].y1;
                 for (int k = i; k < j; k++) { if (g[k].y0 < w->y0) w->y0 = g[k].y0; if (g[k].y1 > w->y1) w->y1 = g[k].y1; }
                 snprintf(w->text, sizeof w->text, "%s", text);
                 w->chord = ch;
-                if (getenv("SC_DEBUG")) fprintf(stderr, "  chord word '%s' cost %.1f at %d,%d\n", text, cost, w->x0, w->y0);
+                if (getenv("SC_DEBUG")) {
+                    fprintf(stderr, "  chord word '%s' cost %.1f at %d,%d", text, cost, w->x0, w->y0);
+                    if (atoi(getenv("SC_DEBUG")) > 2) for (int k = i; k < j; k++) fprintf(stderr, " [%d,%d %dx%d]", g[k].x0, g[k].y0, g[k].x1 - g[k].x0 + 1, g[k].y1 - g[k].y0 + 1);
+                    fprintf(stderr, "\n");
+                }
             } else if (getenv("SC_DEBUG") && atoi(getenv("SC_DEBUG")) > 1) {
                 fprintf(stderr, "  word of %d glyphs at %d,%d -> '%s' cost %.1f rejected:", len, g[i].x0, g[i].y0, text, cost);
                 for (int k = i; k < j; k++) fprintf(stderr, " [%d,%d %dx%d]", g[k].x0, g[k].y0, g[k].x1 - g[k].x0 + 1, g[k].y1 - g[k].y0 + 1);
@@ -392,11 +493,67 @@ int ocr_chord_symbols(const Bin *nb, const Comp *c, int nc, const int *labels, c
     int y0 = (int)(st->y[0] - 12.0 * d), y1 = (int)(st->y[0] - 0.4 * d);
     if (y0 < y_limit) y0 = y_limit;
     if (y0 < 0) y0 = 0;
+    /* chord diagrams: square-ish grids with several full-height strings and full-width frets */
+    g_ndiag = 0;
+    for (int k = 0; k < nc && g_ndiag < 64; k++) {
+        const Comp *q = &c[k];
+        int w = q->x1 - q->x0 + 1, h = q->y1 - q->y0 + 1;
+        if (q->y0 < y0 || q->y1 > y1 + 2 * d || q->x0 < st->x0 - d || q->x1 > st->x1 + 2 * d) continue;
+        if (w < 1.4 * d || w > 5 * d || h < 1.4 * d || h > 5 * d) continue;
+        int vcols = 0, hrows = 0;
+        for (int x = q->x0; x <= q->x1; x++) {
+            int n2 = 0; for (int y = q->y0; y <= q->y1; y++) n2 += BIN(nb, x, y) && labels[(size_t)y * nb->w + x] == q->id;
+            if (n2 >= 0.8 * h) { vcols++; while (x + 1 <= q->x1) { int m2 = 0; for (int y = q->y0; y <= q->y1; y++) m2 += BIN(nb, x + 1, y) && labels[(size_t)y * nb->w + x + 1] == q->id; if (m2 < 0.8 * h) break; x++; } }
+        }
+        for (int y = q->y0; y <= q->y1; y++) {
+            int n2 = 0; for (int x = q->x0; x <= q->x1; x++) n2 += BIN(nb, x, y) && labels[(size_t)y * nb->w + x] == q->id;
+            if (n2 >= 0.8 * w) { hrows++; while (y + 1 <= q->y1) { int m2 = 0; for (int x = q->x0; x <= q->x1; x++) m2 += BIN(nb, x, y + 1) && labels[(size_t)(y + 1) * nb->w + x] == q->id; if (m2 < 0.8 * w) break; y++; } }
+        }
+        if (vcols >= 4 && hrows >= 3) {
+            g_diag[g_ndiag].x0 = q->x0; g_diag[g_ndiag].x1 = q->x1; g_diag[g_ndiag].y0 = q->y0; g_diag[g_ndiag].y1 = q->y1; g_ndiag++;
+            if (getenv("SC_DEBUG") && atoi(getenv("SC_DEBUG")) > 1) fprintf(stderr, "  chord diagram at %d,%d %dx%d\n", q->x0, q->y0, w, h);
+        }
+    }
     Glyph *g = malloc(sizeof(Glyph) * 512);
     int n = collect_glyphs(c, nc, st->x0 - (int)d, y0, st->x1 + (int)(2 * d), y1, 0, (int)(3.5 * d), g, 512, NULL);
+    /* the marks of a diagram (the grid, open/muted-string circles and crosses above it) are not
+       letters; a letter touching them is cut off above them */
+    {
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            int drop = 0;
+            for (int k = 0; k < g_ndiag && !drop; k++) {
+                const DiagRect *r = &g_diag[k];
+                int zone = r->y0 - (int)(0.75 * d);
+                if (g[i].x1 < r->x0 - 2 || g[i].x0 > r->x1 + 2 || g[i].y1 < zone) continue;
+                if (g[i].y0 >= zone - 2) drop = 1;   /* below the name: a diagram mark */
+                else {
+                    /* reaching down into the marks: keep the part above them, and drop the
+                       pieces (marks merged in as "dots") that lie wholly below */
+                    g[i].y1 = zone - 1;
+                    int bx0 = 1 << 30, bx1 = -1, by0 = 1 << 30, by1 = -1, keep[4], nk = 0;
+                    for (int q = 0; q < g[i].nid; q++) {
+                        int any = 0;
+                        for (int y = g[i].y0; y <= g[i].y1; y++)
+                            for (int x = g[i].x0; x <= g[i].x1; x++)
+                                if (BIN(nb, x, y) && labels[(size_t)y * nb->w + x] == g[i].ids[q]) {
+                                    any = 1;
+                                    if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y;
+                                }
+                        if (any) keep[nk++] = g[i].ids[q];
+                    }
+                    if (nk == 0) drop = 1;
+                    else { for (int q = 0; q < nk; q++) g[i].ids[q] = keep[q]; g[i].nid = nk; g[i].x0 = bx0; g[i].x1 = bx1; g[i].y0 = by0; g[i].y1 = by1; }
+                }
+            }
+            if (!drop) g[m++] = g[i];
+        }
+        n = m;
+    }
     /* keep the lowest text line above the staff: chord names sit right above it, a title further up */
     int nw = words_to_chords(nb, labels, g, n, out, max, CHORD_MAXCOST);
     free(g);
+    g_ndiag = 0;
     return nw;
 }
 
