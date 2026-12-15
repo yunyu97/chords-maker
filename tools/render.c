@@ -156,10 +156,35 @@ static void render_jianpu(const Score *s, Canvas *c) {
     draw_text(c, margin, 200, px * 0.7, hdr);
     int mi = 0;
     double ulines_y = 0;
+    double volta_x0 = -1, volta_y = 0; int volta_n = 0;   /* an ending bracket being drawn */
     for (int m = 0; m < s->nmeasures; m++) {
         int a = s->mstart[m], b = m + 1 < s->nmeasures ? s->mstart[m + 1] : s->end_tick;
         double mw = (b - a) / (double)beat * beatw + px * 1.0;
-        if (x + mw > c->w - margin && x > margin) { x = margin; y += lineh; }
+        int volta, jump, al, mf = score_measure_flags(s, m, &volta, &jump, &al);
+        if (mf & MF_REPEAT_START) mw += px * 0.5;
+        if (x + mw > c->w - margin && x > margin) {
+            if (volta_x0 >= 0) {   /* the bracket goes on in the next row */
+                fill_rect(c, (int)volta_x0, (int)volta_y, (int)(x - px * 0.4), (int)(volta_y + 3));
+                volta_x0 = margin;
+            }
+            x = margin; y += lineh;
+            if (volta_x0 >= 0) volta_y = y - px * 1.5;
+        }
+        /* repeat start: a thick and a thin bar line, then two dots */
+        if (mf & MF_REPEAT_START) {
+            double bx = x - px * 0.3;
+            fill_rect(c, (int)bx, (int)(y - px * 0.95), (int)(bx + 6), (int)(y + px * 0.35));
+            fill_rect(c, (int)(bx + 11), (int)(y - px * 0.95), (int)(bx + 13), (int)(y + px * 0.35));
+            fill_circle(c, bx + 21, y - px * 0.55, px * 0.07); fill_circle(c, bx + 21, y - px * 0.1, px * 0.07);
+            x += px * 0.5;
+        }
+        /* an ending: a bracket over the row with its number */
+        if (mf & MF_VOLTA_START) {
+            volta_x0 = x - px * 0.3; volta_y = y - px * 1.5; volta_n = volta;
+            fill_rect(c, (int)volta_x0, (int)volta_y, (int)(volta_x0 + 3), (int)(volta_y + px * 0.6));
+            char num[16] = ""; for (int v = 0; v < 4; v++) if (volta_n & (1 << v)) sprintf(num + strlen(num), "%s%d.", num[0] ? "," : "", v + 1);
+            draw_text(c, volta_x0 + px * 0.2, volta_y + px * 0.5, px * 0.4, num);
+        }
         double dw = px * 0.55;   /* digit width approx */
         /* previous underline segments to join within a beat */
         double prev_ul_x1[3] = {-1, -1, -1}; int prev_beat_ix = -1;
@@ -215,8 +240,26 @@ static void render_jianpu(const Score *s, Canvas *c) {
             }
         }
         x += mw;
-        fill_rect(c, (int)(x - px * 0.45), (int)(y - px * 0.95), (int)(x - px * 0.45 + 2), (int)(y + px * 0.35));
-        if (m == s->nmeasures - 1) fill_rect(c, (int)(x - px * 0.45 + 7), (int)(y - px * 0.95), (int)(x - px * 0.45 + 13), (int)(y + px * 0.35));
+        if (mf & MF_REPEAT_START) x -= px * 0.5;
+        double bx = x - px * 0.45;
+        fill_rect(c, (int)bx, (int)(y - px * 0.95), (int)(bx + 2), (int)(y + px * 0.35));
+        if (mf & MF_REPEAT_END) {   /* two dots, a thin and a thick bar line */
+            fill_circle(c, bx - 10, y - px * 0.55, px * 0.07); fill_circle(c, bx - 10, y - px * 0.1, px * 0.07);
+            fill_rect(c, (int)(bx + 6), (int)(y - px * 0.95), (int)(bx + 12), (int)(y + px * 0.35));
+        } else if (m == s->nmeasures - 1) fill_rect(c, (int)(bx + 7), (int)(y - px * 0.95), (int)(bx + 13), (int)(y + px * 0.35));
+        if ((mf & MF_VOLTA_END) && volta_x0 >= 0) {
+            fill_rect(c, (int)volta_x0, (int)volta_y, (int)(bx - 4), (int)(volta_y + 3));
+            if (mf & MF_REPEAT_END) fill_rect(c, (int)(bx - 7), (int)volta_y, (int)(bx - 4), (int)(volta_y + px * 0.6));
+            volta_x0 = -1;
+        }
+        /* words, right-aligned to the bar line above the row */
+        const char *word = NULL; char wb[32];
+        if (mf & MF_JUMP) {
+            static const char *AL[] = {"", " al Fine", " al Coda"};
+            snprintf(wb, sizeof wb, "%s%s", jump == RM_DC ? "D.C." : "D.S.", AL[al >= 0 && al <= 2 ? al : 0]); word = wb;
+        } else if (mf & MF_FINE) word = "Fine";
+        else if (mf & MF_TOCODA) word = "To Coda";
+        if (word) draw_text(c, bx - text_width(px * 0.62, word) - 4, y - px * 1.5, px * 0.62, word);
     }
 }
 

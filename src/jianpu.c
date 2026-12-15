@@ -6,6 +6,7 @@
  * "#" / "b" before a digit raise/lower it, vertical strokes are bar lines.
  */
 #include "ocr.h"
+#include "roadmarks.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -301,15 +302,43 @@ int jianpu_read_page(const Bin *b, int page, Score *s) {
         }
         /* walk left to right */
         int nexti = 0;
-        double row_bars[128]; int nb = 0;
+        double row_bars[128]; int nb = 0, bar_rep[128] = {0};
         for (int t = 0; t < nmk; t++) if (mk[t].kind == 4 && nb < 128) row_bars[nb++] = (mk[t].x0 + mk[t].x1) / 2;
         for (int a = 1; a < nb; a++) { double v = row_bars[a]; int j = a; while (j > 0 && row_bars[j - 1] > v) { row_bars[j] = row_bars[j - 1]; j--; } row_bars[j] = v; }
+        {
+            /* a double bar (thin + thick) is one bar line */
+            int m2 = 0;
+            for (int a = 0; a < nb; a++) {
+                if (m2 > 0 && row_bars[a] - row_bars[m2 - 1] < 0.6 * hd) { row_bars[m2 - 1] = (row_bars[m2 - 1] + row_bars[a]) / 2; continue; }
+                row_bars[m2++] = row_bars[a];
+            }
+            nb = m2;
+            /* repeat signs: two dots stacked in the middle of the row, right of a bar line ("‖:",
+               play from here again) or left of it (":‖", go back) */
+            for (int a = 0; a < nb; a++) {
+                for (int side = 0; side < 2; side++) {
+                    int found = 0;
+                    for (int t = 0; t < nmk && !found; t++) {
+                        if (mk[t].kind != 3) continue;
+                        double mx = (mk[t].x0 + mk[t].x1) / 2;
+                        if (side == 1 ? (mx < row_bars[a] || mx > row_bars[a] + 0.9 * hd) : (mx > row_bars[a] || mx < row_bars[a] - 0.9 * hd)) continue;
+                        for (int u = 0; u < nmk; u++) {
+                            if (u == t || mk[u].kind != 3) continue;
+                            double ux = (mk[u].x0 + mk[u].x1) / 2, dy = fabs(mk[u].y - mk[t].y);
+                            if (fabs(ux - mx) < 0.25 * hd && dy > 0.2 * hd && dy < 0.9 * hd && fabs((mk[u].y + mk[t].y) / 2 - cy) < 0.35 * hd) { found = 1; break; }
+                        }
+                    }
+                    if (found) bar_rep[a] |= side == 1 ? 1 : 2;
+                }
+                if (bar_rep[a] && getenv("SC_DEBUG")) fprintf(stderr, "jianpu: repeat sign %s at x %.0f (row y %.0f)\n", bar_rep[a] == 1 ? "|:" : bar_rep[a] == 2 ? ":|" : ":|:", row_bars[a], cy);
+            }
+        }
         int bi = 0;
         for (int i = 0; i < m; i++) {
             const JD *g = &rd[i];
             Comp qq = c[g->k]; qq.x0 = g->x0; qq.x1 = g->x1;   /* this digit's own columns */
             const Comp *q = &qq;
-            while (bi < nb && row_bars[bi] < g->cx) { Ev e = {0}; e.barline = 1; e.x = row_bars[bi]; evlist_add(&ev, e); bi++; }
+            while (bi < nb && row_bars[bi] < g->cx) { Ev e = {0}; e.barline = 1; e.x = row_bars[bi]; e.repeat = bar_rep[bi]; evlist_add(&ev, e); bi++; }
             double dw = q->x1 - q->x0 + 1;
             int ul = 0, octave = 0, augdot = 0, dashes = 0;
             double ul_y[4]; int nul = 0;
@@ -382,7 +411,7 @@ int jianpu_read_page(const Bin *b, int page, Score *s) {
             evlist_add(&ev, e);
             (void)nexti;
         }
-        while (bi < nb) { Ev e = {0}; e.barline = 1; e.x = row_bars[bi]; evlist_add(&ev, e); bi++; }
+        while (bi < nb) { Ev e = {0}; e.barline = 1; e.x = row_bars[bi]; e.repeat = bar_rep[bi]; evlist_add(&ev, e); bi++; }
         /* the end of a row is a bar line in practice */
         if (ev.n && !ev.e[ev.n - 1].barline) { Ev e = {0}; e.barline = 1; evlist_add(&ev, e); }
         free(rd); free(mk);
@@ -392,6 +421,7 @@ int jianpu_read_page(const Bin *b, int page, Score *s) {
     s->src = SRC_JIANPU;
     if (tempo) s->tempo = tempo;
     Anchor *anc = NULL; int nanc = 0;
+    static PendMark pm[512]; int npm = 0;   /* road-map signs and words around the rows */
     events_to_score(s, &ev, 1, &hdr, &anc, &nanc);
     /* play lines, one per row: the anchors come row after row, x jumps back at a new row */
     {
@@ -408,7 +438,32 @@ int jianpu_read_page(const Bin *b, int page, Score *s) {
             if (np > 0 && anc[k].x < px[np - 1]) continue;
             px[np] = (float)anc[k].x; pt[np] = anc[k].tick; np++;
         }
-        free(px); free(pt); free(anc);
+        free(px); free(pt);
+        /* repeat endings, segno/coda and D.C./D.S./Fine around each row, as on a staff: each row
+           is described as a staff of its own (its anchors numbered by row) */
+        {
+            int r2 = 0; double lastx = -1;
+            double rx0[256], rx1[256];
+            for (int q = 0; q < 256; q++) { rx0[q] = 1e9; rx1[q] = -1e9; }
+            for (int k = 0; k < nanc; k++) {
+                if (k > 0 && anc[k].x < lastx - b->w * 0.3) r2++;
+                anc[k].staff = r2; lastx = anc[k].x;
+                if (r2 < 256) { if (anc[k].x < rx0[r2]) rx0[r2] = anc[k].x; if (anc[k].x > rx1[r2]) rx1[r2] = anc[k].x; }
+            }
+            npm = 0;
+            for (int q = 0; q < nr && q <= r2; q++) {
+                Staff st; memset(&st, 0, sizeof st);
+                st.nlines = 5; st.d = 0.5 * hd; st.t = 2;
+                st.y[0] = rows[q] - 0.6 * hd; st.y[4] = rows[q] + 0.6 * hd;
+                for (int k = 1; k < 4; k++) st.y[k] = st.y[0] + k * (st.y[4] - st.y[0]) / 4;
+                st.x0 = (int)(rx0[q] - hd); st.x1 = (int)(rx1[q] + hd);
+                st.hi = q + 1 < nr ? (rows[q] + rows[q + 1]) / 2 : rows[q] + 3 * hd;
+                int ylim = q > 0 ? (int)(rows[q - 1] + 0.9 * hd) : 0;
+                road_find_marks(b, c, nc, labels, &st, ylim, q, pm, &npm, 512, 0);
+            }
+            road_map_marks(s, pm, npm, anc, nanc);
+        }
+        free(anc);
     }
     if (have_key) { s->key_fifths = fifths_of_major(tonic); }
     /* chord names above the rows */
@@ -417,6 +472,11 @@ int jianpu_read_page(const Bin *b, int page, Score *s) {
         OcrWord w[64];
         int nw = ocr_chords_in_rect(b, c, nc, labels, 0, (int)(rowy[r] - 3.2 * hd), b->w - 1, (int)(rowy[r] - 1.0 * hd), (int)(1.6 * hd), w, 64);
         for (int k = 0; k < nw; k++) {
+            /* "D.C. al Fine" and the like are not chord names */
+            int in_word = 0;
+            for (int q = 0; q < npm; q++)
+                if (pm[q].kind != RM_VOLTA && w[k].x0 < pm[q].x1 + 2 && w[k].x1 > pm[q].x0 - 2 && w[k].y0 < pm[q].y1 + 2 && w[k].y1 > pm[q].y0 - 2) in_word = 1;
+            if (in_word) continue;
             int best = -1; double bd = 1e9;
             for (int q = 0; q < s->nnotes; q++) {
                 if (fabs(s->notes[q].box.y - rowy[r]) > hd) continue;

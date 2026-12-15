@@ -1,6 +1,7 @@
 /* omr.c - page-level recognition: decide what kind of notation a page shows
  * and hand it to the right reader. */
 #include "omr.h"
+#include "roadmarks.h"
 #include "staff.h"
 #include "ocr.h"
 #include <stdio.h>
@@ -71,11 +72,10 @@ static int x_to_tick(const Anchor *a, int n, int staff, double x) {
     return t - t % (TPQ / 4);   /* to the nearest sixteenth below */
 }
 
-/* road-map signs around a melody staff, found in the original image */
-typedef struct { int list; int kind; int n; double x0, x1, d; int y0, y1; } PendMark;
+/* road-map signs around a melody staff, found in the original image (PendMark: roadmarks.h) */
 
-static void find_road_marks(const Bin *b, const Comp *c, int nc, const int *labels, const Staff *st, int ylim,
-                            int list, PendMark *pm, int *npm, int maxpm) {
+void road_find_marks(const Bin *b, const Comp *c, int nc, const int *labels, const Staff *st, int ylim,
+                            int list, PendMark *pm, int *npm, int maxpm, int signs) {
     double d = st->d, top = st->y[0], bot = st->y[st->nlines - 1];
     int ya = (int)(top - 16 * d); if (ya < ylim) ya = ylim; if (ya < 0) ya = 0;   /* endings sit above chord names and their diagrams */
     int yb = (int)(top - 0.2 * d);
@@ -102,7 +102,9 @@ static void find_road_marks(const Bin *b, const Comp *c, int nc, const int *labe
                     if (rh < 0.4 * d || rh > 2.2 * d || rw > 1.5 * d) continue;
                     float dist;
                     int ids[1] = {r->id};
-                    int v = ocr_best_digit(b, labels, r->x0, r->y0, r->x1, r->y1, ids, 1, &dist);
+                    /* endings are numbered 1 to 4 ("1." is easily read as a 7) */
+                    static const int ENDNUM[4] = {'1', '2', '3', '4'};
+                    int v = ocr_best_class(b, labels, r->x0, r->y0, r->x1, r->y1, ids, 1, ENDNUM, 4, &dist) - '0';
                     if (getenv("SC_DEBUG") && atoi(getenv("SC_DEBUG")) > 2) fprintf(stderr, "    ending number candidate %d,%d %dx%d -> %d (%.1f)\n", r->x0, r->y0, rw, rh, v, dist);
                     /* a full stop touching the digit: columns at the right with ink only low down */
                     int rx1 = r->x1;
@@ -112,7 +114,7 @@ static void find_road_marks(const Bin *b, const Comp *c, int nc, const int *labe
                         rx1--;
                     }
                     if (rx1 < r->x1 && (v < 1 || dist >= 45)) {
-                        float d2; int v2 = ocr_best_digit(b, labels, r->x0, r->y0, rx1, r->y1, ids, 1, &d2);
+                        float d2; int v2 = ocr_best_class(b, labels, r->x0, r->y0, rx1, r->y1, ids, 1, ENDNUM, 4, &d2) - '0';
                         if (d2 < dist) { v = v2; dist = d2; }
                         rw = rx1 - r->x0 + 1;
                     }
@@ -125,7 +127,14 @@ static void find_road_marks(const Bin *b, const Comp *c, int nc, const int *labe
                             int n = 0; for (int y = r->y0; y <= r->y1; y++) n += bin_get(b, x, y);
                             if (n >= 0.85 * rh) full++;
                         }
-                        if (full >= 1) mask |= 1;
+                        /* or a slanted one (italic): one thin stroke, ink in every row */
+                        int rows_ink = 0, thick = 0;
+                        for (int y = r->y0; y <= r->y1; y++) {
+                            int n = 0; for (int x = r->x0; x <= rx1; x++) n += bin_get(b, x, y);
+                            if (n) rows_ink++;
+                            if (n > 0.3 * rh + 2) thick++;
+                        }
+                        if (full >= 1 || (rows_ink >= 0.9 * rh && thick <= 2)) mask |= 1;
                     }
                 }
                 if (mask) {
@@ -136,7 +145,9 @@ static void find_road_marks(const Bin *b, const Comp *c, int nc, const int *labe
                 continue;
             }
         }
-        /* coda sign: a ring crossed by two lines (several enclosed holes) */
+        /* coda sign: a ring crossed by two lines (several enclosed holes); not looked for
+           where there is text in Chinese, whose characters have the same shapes */
+        if (!signs) continue;
         if (h >= 1.2 * d && h <= 3.6 * d && w >= 0.7 * h && w <= 1.5 * h) {
             Comp *hl; int nh = bin_holes(b, q->x0, q->y0, q->x1, q->y1, &hl), big = 0;
             for (int z = 0; z < nh; z++) if (hl[z].area > 0.03 * d * d) big++;
@@ -179,6 +190,48 @@ static void find_road_marks(const Bin *b, const Comp *c, int nc, const int *labe
             PendMark *p = &pm[(*npm)++];
             p->list = list; p->kind = rt[i].kind; p->n = rt[i].al; p->x0 = rt[i].x0; p->x1 = rt[i].x1; p->d = d; p->y0 = rt[i].y0; p->y1 = rt[i].y1;
         }
+    }
+}
+
+/* road-map signs: their time from their position on their staff (or 简谱 row): anchors
+   with staff == the mark's list */
+void road_map_marks(Score *s, const PendMark *pmarks, int npmarks, const Anchor *anc, int nanc) {
+    int music_end = 0;   /* the score's end is not finished yet: take it from the notes */
+    for (int k = 0; k < s->nnotes; k++) if (s->notes[k].start + s->notes[k].dur > music_end) music_end = s->notes[k].start + s->notes[k].dur;
+    for (int k = 0; k < npmarks; k++) {
+        const PendMark *p = &pmarks[k];
+        int start_type = p->kind == RM_VOLTA || p->kind == RM_SEGNO || p->kind == RM_CODA;
+        int sign = p->kind == RM_SEGNO || p->kind == RM_CODA;
+        double x = sign ? (p->x0 + p->x1) / 2 : start_type ? p->x0 + 0.6 * p->d : p->x1 - 0.3 * p->d;
+        int t = x_to_tick(anc, nanc, p->list, x);
+        if (t < 0) continue;
+        int m = 0; while (m + 1 < s->nmeasures && s->mstart[m + 1] <= t) m++;
+        /* a segno or coda sign is centred over the bar line where its section starts */
+        if (sign && m + 1 < s->nmeasures && t - s->mstart[m] > 0.6 * (s->mstart[m + 1] - s->mstart[m])) m++;
+        int ms = s->mstart[m], me = m + 1 < s->nmeasures ? s->mstart[m + 1] : music_end;
+        if (p->kind == RM_CODA) {
+            /* a coda sign right after "To Coda" belongs to it */
+            int part_of_tocoda = 0;
+            for (int j = 0; j < npmarks; j++) if (pmarks[j].kind == RM_TOCODA && pmarks[j].list == p->list && p->x0 - pmarks[j].x1 < 3 * p->d && p->x0 > pmarks[j].x0) part_of_tocoda = 1;
+            if (part_of_tocoda) continue;
+        }
+        if (p->kind == RM_DC || p->kind == RM_DS) {
+            /* jump texts are right-aligned to the bar line that ends their measure */
+            if (t - ms < 0.6 * (me - ms)) { if (getenv("SC_DEBUG")) fprintf(stderr, "  jump text not at a measure end: ignored\n"); continue; }
+            if (p->kind == RM_DS) {
+                int have_segno = 0;
+                for (int j = 0; j < npmarks; j++) if (pmarks[j].kind == RM_SEGNO) have_segno = 1;
+                if (!have_segno) { score_warn(s, "\"D.S.\" without a segno sign: ignored"); continue; }
+            }
+        }
+        if (p->kind == RM_VOLTA) {
+            int t1 = x_to_tick(anc, nanc, p->list, p->x1 - 0.6 * p->d);
+            int m1 = m; while (m1 + 1 < s->nmeasures && s->mstart[m1 + 1] <= t1) m1++;
+            int me1 = m1 + 1 < s->nmeasures ? s->mstart[m1 + 1] : music_end;
+            score_add_mark(s, RM_VOLTA, ms, me1, p->n);
+        } else if (start_type) score_add_mark(s, p->kind, ms, ms, 0);
+        else score_add_mark(s, p->kind, me, me, p->n);
+        if (getenv("SC_DEBUG")) fprintf(stderr, "  road mark kind %d list %d x %.0f -> tick %d, measure %d (%d..%d)\n", p->kind, p->list, x, t, m + 1, ms, me);
     }
 }
 
@@ -352,7 +405,7 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
             int ylim = i > 0 ? (int)(st[i - 1].y[st[i - 1].nlines - 1] + 1.5 * st[i - 1].d) : 0;
             int nw = ocr_chord_symbols(&b, oc, onc, olabels, &st[i], ylim, words, 64);
             int npm0 = npmarks;
-            find_road_marks(&b, oc, onc, olabels, &st[i], ylim, nl, pmarks, &npmarks, 1024);
+            road_find_marks(&b, oc, onc, olabels, &st[i], ylim, nl, pmarks, &npmarks, 1024, 1);
             /* "D.S. al Coda" and the like are stricter matches than chord names: a chord name
                read inside such a phrase is a misreading */
             for (int k = npm0; k < npmarks; k++) {
@@ -406,44 +459,7 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
             }
             free(acl[a2].e);
         }
-        /* road-map signs: their time from their position on the staff */
-        int music_end = 0;   /* the score's end is not finished yet: take it from the notes */
-        for (int k = 0; k < s->nnotes; k++) if (s->notes[k].start + s->notes[k].dur > music_end) music_end = s->notes[k].start + s->notes[k].dur;
-        for (int k = 0; k < npmarks; k++) {
-            const PendMark *p = &pmarks[k];
-            int start_type = p->kind == RM_VOLTA || p->kind == RM_SEGNO || p->kind == RM_CODA;
-            int sign = p->kind == RM_SEGNO || p->kind == RM_CODA;
-            double x = sign ? (p->x0 + p->x1) / 2 : start_type ? p->x0 + 0.6 * p->d : p->x1 - 0.3 * p->d;
-            int t = x_to_tick(anc, nanc, p->list, x);
-            if (t < 0) continue;
-            int m = 0; while (m + 1 < s->nmeasures && s->mstart[m + 1] <= t) m++;
-            /* a segno or coda sign is centred over the bar line where its section starts */
-            if (sign && m + 1 < s->nmeasures && t - s->mstart[m] > 0.6 * (s->mstart[m + 1] - s->mstart[m])) m++;
-            int ms = s->mstart[m], me = m + 1 < s->nmeasures ? s->mstart[m + 1] : music_end;
-            if (p->kind == RM_CODA) {
-                /* a coda sign right after "To Coda" belongs to it */
-                int part_of_tocoda = 0;
-                for (int j = 0; j < npmarks; j++) if (pmarks[j].kind == RM_TOCODA && pmarks[j].list == p->list && p->x0 - pmarks[j].x1 < 3 * p->d && p->x0 > pmarks[j].x0) part_of_tocoda = 1;
-                if (part_of_tocoda) continue;
-            }
-            if (p->kind == RM_DC || p->kind == RM_DS) {
-                /* jump texts are right-aligned to the bar line that ends their measure */
-                if (t - ms < 0.6 * (me - ms)) { if (getenv("SC_DEBUG")) fprintf(stderr, "  jump text not at a measure end: ignored\n"); continue; }
-                if (p->kind == RM_DS) {
-                    int have_segno = 0;
-                    for (int j = 0; j < npmarks; j++) if (pmarks[j].kind == RM_SEGNO) have_segno = 1;
-                    if (!have_segno) { score_warn(s, "\"D.S.\" without a segno sign: ignored"); continue; }
-                }
-            }
-            if (p->kind == RM_VOLTA) {
-                int t1 = x_to_tick(anc, nanc, p->list, p->x1 - 0.6 * p->d);
-                int m1 = m; while (m1 + 1 < s->nmeasures && s->mstart[m1 + 1] <= t1) m1++;
-                int me1 = m1 + 1 < s->nmeasures ? s->mstart[m1 + 1] : music_end;
-                score_add_mark(s, RM_VOLTA, ms, me1, p->n);
-            } else if (start_type) score_add_mark(s, p->kind, ms, ms, 0);
-            else score_add_mark(s, p->kind, me, me, p->n);
-            if (getenv("SC_DEBUG")) fprintf(stderr, "  road mark kind %d list %d x %.0f -> tick %d, measure %d (%d..%d)\n", p->kind, p->list, x, t, m + 1, ms, me);
-        }
+        road_map_marks(s, pmarks, npmarks, anc, nanc);
         /* play lines: each melody staff's system with its time -> x map */
         for (int l = 0; l < nl; l++) {
             float *px = malloc(sizeof(float) * (nanc + 1)); int *pt = malloc(sizeof(int) * (nanc + 1)); int np = 0;

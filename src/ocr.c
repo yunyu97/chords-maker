@@ -812,7 +812,17 @@ int ocr_road_texts(const Bin *b, const Comp *c, int nc, const int *labels, int x
                 wy0[nw] = lg[i].y0; wy1[nw] = lg[i].y1;
                 for (int k = i; k < j; k++) { if (lg[k].y0 < wy0[nw]) wy0[nw] = lg[k].y0; if (lg[k].y1 > wy1[nw]) wy1[nw] = lg[k].y1; }
                 nw++;
-            } else if (nw < 16) { words[nw][0] = 0; wx0[nw] = lg[i].x0; wx1[nw] = lg[j - 1].x1; wy0[nw] = lg[i].y0; wy1[nw] = lg[i].y1; nw++; }
+            } else if (nw < 16) {
+                words[nw][0] = 0;
+                /* a lone capital D, C or S: "D.C." / "D.S." whose full stops were too small to see */
+                if (j - i == 1) {
+                    glyph_classify(b, labels, &lg[i]);
+                    static const int DCS[3] = {'D', 'C', 'S'};
+                    float dl; int cp = best_of(&lg[i], DCS, 3, &dl);
+                    if (dl < 22) { words[nw][0] = (char)cp; words[nw][1] = 0; }
+                }
+                wx0[nw] = lg[i].x0; wx1[nw] = lg[j - 1].x1; wy0[nw] = lg[i].y0; wy1[nw] = lg[i].y1; nw++;
+            }
             i = j;
         }
         /* phrases */
@@ -820,6 +830,8 @@ int ocr_road_texts(const Bin *b, const Comp *c, int nc, const int *labels, int x
             const char *a = words[w];
             int kind = -1, al = AL_END, last = w;
             if (!strncmp(a, "D.C", 3) || !strncmp(a, "D.S", 3)) kind = a[2] == 'C' ? RM_DC : RM_DS;
+            else if (!strcmp(a, "D") && w + 1 < nw && (!strcmp(words[w + 1], "C") || !strcmp(words[w + 1], "S"))
+                     && wx0[w + 1] - wx1[w] < 1.5 * (wy1[w] - wy0[w] + 1)) { kind = words[w + 1][0] == 'C' ? RM_DC : RM_DS; last = w + 1; }
             else if ((!strcmp(a, "Da") || !strcmp(a, "Dal")) && w + 1 < nw && (!strcmp(words[w + 1], "Capo") || !strcmp(words[w + 1], "Segno"))) {
                 kind = !strcmp(words[w + 1], "Capo") ? RM_DC : RM_DS; last = w + 1;
             } else if (!strcmp(a, "Fine") || !strcmp(a, "fine")) kind = RM_FINE;

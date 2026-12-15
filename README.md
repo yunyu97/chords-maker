@@ -163,7 +163,7 @@ than in notes because a missed or extra note shifts the measures that follow.
 
 What these numbers mean, and the known limits:
 
-* The engraved test pages are clean. Real scans of old prints, handwriting, several voices on one staff, lyrics touching notes and tuplets are beyond this version. Repeat signs, endings and jumps are read on staff notation (not yet in TAB alone, 简谱 or chord sheets).
+* The engraved test pages are clean. Real scans of old prints, handwriting, several voices on one staff, lyrics touching notes and tuplets are beyond this version. Repeat signs, endings and jumps are read on staff notation and on 简谱 (repeat signs ‖: :‖, 1./2. endings, D.C., D.S., Fine; the segno and coda symbols only on staff notation, since Chinese characters look too much like them). TAB alone and chord sheets play straight through.
 * TAB without rhythm marks gives pitches only. Durations are then estimated from the spacing.
 * The chord measure compares with one reference arrangement. Another valid choice (for example *Em* instead of *C* under a melody note E) counts as a miss.
 * The easy level may move the song with a capo and replace a chord by an open relative (F → Fmaj7, Bm → Bm7).

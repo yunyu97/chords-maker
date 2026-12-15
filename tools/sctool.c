@@ -240,7 +240,7 @@ static int do_check(const char *path) {
     const char *kinds[] = {"staff", "staff(scan)", "staff(scan+rescan)", "staff(pdf)", "staff(+chords)", "staff(+diagrams)", "staff(+piano)", "tab(staff+tab)", "tab(tab)", "jianpu", "jianpu(font2)", "jianpu(scan)", "jianpu(scan+rescan)", "chords"};
     enum { NK = sizeof kinds / sizeof kinds[0] };
     double sum[NK] = {0}, pr[NK] = {0}, prt[NK] = {0}; int cnt[NK] = {0}, fails = 0;
-    int ord_tot[2] = {0}, ord_ok[2] = {0};   /* [1]: clean staff images and PDFs (gated) */
+    int ord_tot[2] = {0}, ord_ok[2] = {0}, jp_tot = 0, jp_ok = 0;   /* [1]: clean staff images and PDFs (gated) */
     while (fgets(line, sizeof line, f)) {
         char label[128], type[32], ok[8]; int na, nb, pc, dc, bc, k, t, m, p, pt;
         if (sscanf(line, "%127s %31s %7s %d %d %d %d %d %d %d %d %d %d", label, type, ok, &na, &nb, &pc, &dc, &bc, &k, &t, &m, &p, &pt) != 13) continue;
@@ -249,6 +249,7 @@ static int do_check(const char *path) {
             int ord = -1; const char *q = line;
             for (int tabs = 0; *q && tabs < 22; q++) if (*q == '\t') tabs++;
             if (*q) sscanf(q, "%d", &ord);
+            if (ord >= 0 && !strcmp(type, "jianpu")) { jp_tot++; jp_ok += ord; if (!ord) printf("order wrong: %s (jianpu)\n", label); }
             if (ord >= 0 && !strcmp(type, "staff")) {
                 int clean = !suf || !strcmp(suf, "(pdf)");
                 ord_tot[clean]++; ord_ok[clean] += ord;
@@ -281,6 +282,7 @@ static int do_check(const char *path) {
         if (ord_ok[1] < ord_tot[1]) bad = 1;
     }
     if (ord_tot[0]) printf("%-16s %3d files  %d right  (not gated)\n", "order (other)", ord_tot[0], ord_ok[0]);
+    if (jp_tot) printf("%-16s %3d files  %d right  (not gated)\n", "order (jianpu)", jp_tot, jp_ok);
     if (fails) printf("%d inputs could not be read\n", fails);
     return bad;
 }
