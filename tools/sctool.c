@@ -112,6 +112,27 @@ static int playable_ratio(const Suggestion *g, const GuitarDB *db, int level) {
     return tot ? ok * 100 / tot : 100;
 }
 
+/* measure numbers in playing order */
+static int play_order(const Score *s, int *ord, int max) {
+    int *ws = malloc(sizeof(int) * max), *wl = malloc(sizeof(int) * max);
+    int n = score_play_segments(s, ws, wl, max);
+    for (int i = 0; i < n; i++) { int m = 0; while (m + 1 < s->nmeasures && s->mstart[m + 1] <= ws[i]) m++; ord[i] = m; }
+    free(ws); free(wl);
+    return n;
+}
+
+static int order_ok(const Score *truth, const Score *rec) {
+    int a[2048], b[2048];
+    int na = play_order(truth, a, 2048), straight = na == truth->nmeasures;
+    for (int i = 0; straight && i < na; i++) if (a[i] != i) straight = 0;
+    if (straight) return -1;
+    if (!rec) return 0;
+    int nb = play_order(rec, b, 2048);
+    if (na != nb) return 0;
+    for (int i = 0; i < na; i++) if (a[i] != b[i]) return 0;
+    return 1;
+}
+
 static int do_eval(int argc, char **argv) {
     const char *truthp = argv[2], *in = argv[3], *type = argv[4], *label = argv[5];
     int use_printed = argc > 6 && !strcmp(argv[6], "--printed");
@@ -173,7 +194,8 @@ static int do_eval(int argc, char **argv) {
     }
     printf("%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d", label, type, ok ? "ok" : "fail", na, nb, pc, dc, bc, key_ok, ts_ok, meas_ok, pr_ok, use_printed ? pr_tot : 0);
     for (int l = 0; l < NLEVELS; l++) printf("\t%.3f\t%.3f\t%d", acc_truth[l], acc_rec[l], play[l]);
-    printf("\n");
+    /* order of playing (repeats, endings, jumps): -1 when the tune has none, else 1 if read right */
+    printf("\t%d\n", order_ok(&truth, ok ? &rec : NULL));
     return 0;
 }
 
@@ -181,23 +203,26 @@ static int do_table(const char *path) {
     FILE *f = fopen(path, "r");
     if (!f) return 1;
     char line[2048];
-    printf("| test | notation | notes | pitch | rhythm | both | key | metre | measures | printed chords | easy | normal | difficult |\n");
-    printf("|---|---|---:|---:|---:|---:|:-:|:-:|:-:|---:|---:|---:|---:|\n");
+    printf("| test | notation | notes | pitch | rhythm | both | key | metre | measures | order | printed chords | easy | normal | difficult |\n");
+    printf("|---|---|---:|---:|---:|---:|:-:|:-:|:-:|:-:|---:|---:|---:|---:|\n");
     double sb = 0, sn = 0; int rows = 0; double se[3] = {0}, st3[3] = {0};
     while (fgets(line, sizeof line, f)) {
         char label[128], type[32], ok[8]; int na, nb, pc, dc, bc, k, t, m, pr, prt;
         double at[3], ar[3]; int pl[3];
         if (sscanf(line, "%127s %31s %7s %d %d %d %d %d %d %d %d %d %d %lf %lf %d %lf %lf %d %lf %lf %d", label, type, ok, &na, &nb, &pc, &dc, &bc, &k, &t, &m, &pr, &prt,
                    &at[0], &ar[0], &pl[0], &at[1], &ar[1], &pl[1], &at[2], &ar[2], &pl[2]) != 22) continue;
+        int ord = -1;
+        { const char *q = line; for (int tabs = 0; *q && tabs < 22; q++) if (*q == '\t') tabs++; if (*q) sscanf(q, "%d", &ord); }
         char prs[32] = "-";
         if (prt) sprintf(prs, "%d/%d", pr, prt);
-        printf("| %s | %s | %d/%d | %.0f%% | %.0f%% | %.0f%% | %s | %s | %s | %s | %.0f%% (%.0f%%) | %.0f%% (%.0f%%) | %.0f%% (%.0f%%) |\n",
-               label, type, nb, na, 100.0 * pc / na, 100.0 * dc / na, 100.0 * bc / na, k ? "yes" : "no", t ? "yes" : "no", m ? "yes" : "no", prs,
+        printf("| %s | %s | %d/%d | %.0f%% | %.0f%% | %.0f%% | %s | %s | %s | %s | %s | %.0f%% (%.0f%%) | %.0f%% (%.0f%%) | %.0f%% (%.0f%%) |\n",
+               label, type, nb, na, 100.0 * pc / na, 100.0 * dc / na, 100.0 * bc / na, k ? "yes" : "no", t ? "yes" : "no", m ? "yes" : "no",
+               ord < 0 ? "-" : ord ? "yes" : "no", prs,
                100 * ar[0], 100 * at[0], 100 * ar[1], 100 * at[1], 100 * ar[2], 100 * at[2]);
         sb += (double)bc / na; sn += 1; rows++;
         for (int l = 0; l < 3; l++) { se[l] += ar[l]; st3[l] += at[l]; }
     }
-    if (rows) printf("| **mean** | | | | | **%.0f%%** | | | | | **%.0f%%** (%.0f%%) | **%.0f%%** (%.0f%%) | **%.0f%%** (%.0f%%) |\n",
+    if (rows) printf("| **mean** | | | | | **%.0f%%** | | | | | | **%.0f%%** (%.0f%%) | **%.0f%%** (%.0f%%) | **%.0f%%** (%.0f%%) |\n",
                      100 * sb / sn, 100 * se[0] / rows, 100 * st3[0] / rows, 100 * se[1] / rows, 100 * st3[1] / rows, 100 * se[2] / rows, 100 * st3[2] / rows);
     fclose(f);
     return 0;
@@ -212,10 +237,21 @@ static int do_check(const char *path) {
     char line[2048];
     const char *kinds[] = {"staff", "staff(scan)", "staff(pdf)", "staff(+chords)", "staff(+piano)", "tab(staff+tab)", "tab(tab)", "jianpu", "jianpu(font2)", "jianpu(scan)", "chords"};
     double sum[11] = {0}, pr[11] = {0}, prt[11] = {0}; int cnt[11] = {0}, fails = 0;
+    int ord_tot[2] = {0}, ord_ok[2] = {0};   /* [1]: clean staff images and PDFs (gated) */
     while (fgets(line, sizeof line, f)) {
         char label[128], type[32], ok[8]; int na, nb, pc, dc, bc, k, t, m, p, pt;
         if (sscanf(line, "%127s %31s %7s %d %d %d %d %d %d %d %d %d %d", label, type, ok, &na, &nb, &pc, &dc, &bc, &k, &t, &m, &p, &pt) != 13) continue;
         const char *suf = strchr(label, '(');
+        {
+            int ord = -1; const char *q = line;
+            for (int tabs = 0; *q && tabs < 22; q++) if (*q == '\t') tabs++;
+            if (*q) sscanf(q, "%d", &ord);
+            if (ord >= 0 && !strcmp(type, "staff")) {
+                int clean = !suf || !strcmp(suf, "(pdf)");
+                ord_tot[clean]++; ord_ok[clean] += ord;
+                if (!ord) printf("order wrong: %s\n", label);
+            }
+        }
         char kind[64];
         snprintf(kind, sizeof kind, "%s%s", type, suf ? suf : "");
         int ki = -1;
@@ -235,6 +271,11 @@ static int do_check(const char *path) {
         printf("%-16s %3d files  mean %.1f%%%s\n", kinds[i], cnt[i], 100 * mean, gated ? (mean < 0.8 ? "  FAIL (< 80%)" : "") : "  (not gated)");
         if (gated && mean < 0.8) bad = 1;
     }
+    if (ord_tot[1]) {
+        printf("%-16s %3d files  %d right%s\n", "order (staff)", ord_tot[1], ord_ok[1], ord_ok[1] < ord_tot[1] ? "  FAIL (repeats/jumps misread)" : "");
+        if (ord_ok[1] < ord_tot[1]) bad = 1;
+    }
+    if (ord_tot[0]) printf("%-16s %3d files  %d right  (not gated)\n", "order (other)", ord_tot[0], ord_ok[0]);
     if (fails) printf("%d inputs could not be read\n", fails);
     return bad;
 }

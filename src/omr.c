@@ -71,6 +71,117 @@ static int x_to_tick(const Anchor *a, int n, int staff, double x) {
     return t - t % (TPQ / 4);   /* to the nearest sixteenth below */
 }
 
+/* road-map signs around a melody staff, found in the original image */
+typedef struct { int list; int kind; int n; double x0, x1, d; int y0, y1; } PendMark;
+
+static void find_road_marks(const Bin *b, const Comp *c, int nc, const int *labels, const Staff *st, int ylim,
+                            int list, PendMark *pm, int *npm, int maxpm) {
+    double d = st->d, top = st->y[0], bot = st->y[st->nlines - 1];
+    int ya = (int)(top - 16 * d); if (ya < ylim) ya = ylim; if (ya < 0) ya = 0;   /* endings sit above chord names and their diagrams */
+    int yb = (int)(top - 0.2 * d);
+    int xa = st->x0 - (int)d, xb = st->x1 + (int)d;
+    for (int k = 0; k < nc && *npm < maxpm; k++) {
+        const Comp *q = &c[k];
+        if (q->x1 < xa || q->x0 > xb || q->y0 < ya || q->y1 > yb) continue;
+        int w = q->x1 - q->x0 + 1, h = q->y1 - q->y0 + 1;
+        double fill = (double)q->area / ((double)w * h);
+        /* ending bracket: a long thin top line with a hook down at the left */
+        if (getenv("SC_DEBUG") && atoi(getenv("SC_DEBUG")) > 2 && w >= 2.5 * d) fprintf(stderr, "   bracket candidate %d,%d %dx%d fill %.2f\n", q->x0, q->y0, w, h, fill);
+        if (w >= 2.5 * d && h >= 0.4 * d && h <= 4.5 * d && fill <= 0.3) {
+            int band = st->t + 2 > 3 ? st->t + 2 : 3;
+            int topink = 0, hook = 0;
+            for (int x = q->x0; x <= q->x1; x++) { int any = 0; for (int y = q->y0; y < q->y0 + band; y++) if (bin_get(b, x, y)) any = 1; topink += any; }
+            for (int y = q->y0; y <= q->y1; y++) { int any = 0; for (int x = q->x0; x < q->x0 + band; x++) if (bin_get(b, x, y)) any = 1; hook += any; }
+            if (topink >= 0.75 * w && hook >= 0.35 * h) {
+                /* the number(s) under the line near the hook: "1." "2." "1., 2." */
+                int mask = 0;
+                for (int j = 0; j < nc; j++) {
+                    const Comp *r = &c[j];
+                    if (j == k || r->x0 < q->x0 || r->x0 > q->x0 + 3.5 * d || r->y0 < q->y0 || r->y1 > q->y0 + 3 * d) continue;
+                    int rh = r->y1 - r->y0 + 1, rw = r->x1 - r->x0 + 1;
+                    if (rh < 0.4 * d || rh > 2.2 * d || rw > 1.5 * d) continue;
+                    float dist;
+                    int ids[1] = {r->id};
+                    int v = ocr_best_digit(b, labels, r->x0, r->y0, r->x1, r->y1, ids, 1, &dist);
+                    if (getenv("SC_DEBUG") && atoi(getenv("SC_DEBUG")) > 2) fprintf(stderr, "    ending number candidate %d,%d %dx%d -> %d (%.1f)\n", r->x0, r->y0, rw, rh, v, dist);
+                    /* a full stop touching the digit: columns at the right with ink only low down */
+                    int rx1 = r->x1;
+                    while (rx1 > r->x0) {
+                        int hi = 0; for (int y = r->y0; y < r->y1 - 0.4 * rh; y++) hi += bin_get(b, rx1, y);
+                        if (hi) break;
+                        rx1--;
+                    }
+                    if (rx1 < r->x1 && (v < 1 || dist >= 45)) {
+                        float d2; int v2 = ocr_best_digit(b, labels, r->x0, r->y0, rx1, r->y1, ids, 1, &d2);
+                        if (d2 < dist) { v = v2; dist = d2; }
+                        rw = rx1 - r->x0 + 1;
+                    }
+                    if (v >= 1 && v <= 9 && dist < 45) mask |= 1 << (v - 1);
+                    else if (rw < 0.6 * rh) {
+                        /* a narrow glyph with one full-height stroke is a "1" (bold serif ones
+                           match the templates poorly) */
+                        int full = 0;
+                        for (int x = r->x0; x <= rx1; x++) {
+                            int n = 0; for (int y = r->y0; y <= r->y1; y++) n += bin_get(b, x, y);
+                            if (n >= 0.85 * rh) full++;
+                        }
+                        if (full >= 1) mask |= 1;
+                    }
+                }
+                if (mask) {
+                    PendMark *p = &pm[(*npm)++];
+                    p->list = list; p->kind = RM_VOLTA; p->n = mask; p->x0 = q->x0; p->x1 = q->x1; p->d = d;
+                    if (getenv("SC_DEBUG")) fprintf(stderr, "  ending %d at x %d..%d\n", mask, q->x0, q->x1);
+                }
+                continue;
+            }
+        }
+        /* coda sign: a ring crossed by two lines (several enclosed holes) */
+        if (h >= 1.2 * d && h <= 3.6 * d && w >= 0.7 * h && w <= 1.5 * h) {
+            Comp *hl; int nh = bin_holes(b, q->x0, q->y0, q->x1, q->y1, &hl), big = 0;
+            for (int z = 0; z < nh; z++) if (hl[z].area > 0.03 * d * d) big++;
+            free(hl);
+            if (big >= 3 && big <= 6) {   /* a chord diagram has a grid of many more cells */
+                PendMark *p = &pm[(*npm)++];
+                p->list = list; p->kind = RM_CODA; p->n = 0; p->x0 = q->x0; p->x1 = q->x1; p->d = d;
+                if (getenv("SC_DEBUG")) fprintf(stderr, "  coda sign at x %d\n", q->x0);
+                continue;
+            }
+        }
+        /* segno: a slanted S with a stroke through it and two dots beside it */
+        if (h >= 1.5 * d && h <= 4 * d && w >= 0.8 * d && w <= 3 * d && fill > 0.15 && fill < 0.6) {
+            int dots = 0, left = 0, right = 0;
+            for (int j = 0; j < nc; j++) {
+                const Comp *r = &c[j];
+                int rw = r->x1 - r->x0 + 1, rh = r->y1 - r->y0 + 1;
+                if (j == k || rw > 0.6 * d || rh > 0.6 * d || rw < 0.15 * d || r->area < 0.5 * rw * rh) continue;
+                double rx = (r->x0 + r->x1) / 2.0, ry = (r->y0 + r->y1) / 2.0;
+                if (rx < q->x0 - 0.3 * d || rx > q->x1 + 0.3 * d || ry < q->y0 || ry > q->y1) continue;
+                dots++;
+                if (rx < (q->x0 + q->x1) / 2.0) left = 1; else right = 1;
+            }
+            Comp *hl; int nh = bin_holes(b, q->x0, q->y0, q->x1, q->y1, &hl); free(hl);
+            if (dots == 2 && left && right && nh <= 1) {
+                PendMark *p = &pm[(*npm)++];
+                p->list = list; p->kind = RM_SEGNO; p->n = 0; p->x0 = q->x0; p->x1 = q->x1; p->d = d;
+                if (getenv("SC_DEBUG")) fprintf(stderr, "  segno at x %d\n", q->x0);
+                continue;
+            }
+        }
+    }
+    /* words above and below the staff */
+    RoadText rt[16];
+    int below_end = (int)(bot + 5 * d); if (below_end > st->hi) below_end = (int)st->hi;
+    for (int pass = 0; pass < 2; pass++) {
+        int n = pass == 0 ? ocr_road_texts(b, c, nc, labels, xa, ya, xb, yb, (int)(2.5 * d), rt, 16)
+                          : ocr_road_texts(b, c, nc, labels, xa, (int)(bot + 0.8 * d), xb, below_end, (int)(2.5 * d), rt, 16);
+        for (int i = 0; i < n && *npm < maxpm; i++) {
+            PendMark *p = &pm[(*npm)++];
+            p->list = list; p->kind = rt[i].kind; p->n = rt[i].al; p->x0 = rt[i].x0; p->x1 = rt[i].x1; p->d = d; p->y0 = rt[i].y0; p->y1 = rt[i].y1;
+        }
+    }
+}
+
 /* tick of the event closest to x on a given staff, for placing chord symbols */
 typedef struct { int staff; double x; int tick; } EvTick;
 
@@ -84,6 +195,7 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
     memset(lists, 0, sizeof lists);
     static EvList acl[256]; int acl_of[256], nacl = 0;   /* accompaniment staves and their melody staff */
     int lpage[256]; float ly0[256], ly1[256], ld[256];   /* page area of each melody staff's system */
+    static PendMark pmarks[1024]; int npmarks = 0;
     StaffHeader hdr = {0, 0, 4, 4, 0};
     int any_staff = 0, any_tab = 0;
     /* chord symbols found above staves, kept with their staff list index and x */
@@ -198,15 +310,23 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
                 /* bar lines run through the whole system: copy ones the melody staff missed */
                 {
                     EvList *mel = &lists[nl - 1];
+                    int first_bar = 1;
                     for (int k = 0; k < acl[nacl].n; k++) {
                         const Ev *bar = &acl[nacl].e[k];
                         if (!bar->barline) continue;
-                        int have = 0, pos = mel->n;
+                        if (first_bar) {
+                            /* the line start: repeat dots may be drawn on one staff only */
+                            first_bar = 0;
+                            for (int m = 0; m < mel->n; m++) if (mel->e[m].barline) { mel->e[m].repeat |= bar->repeat & 1; break; }
+                            continue;
+                        }
+                        int have = -1, pos = mel->n;
                         for (int m = 0; m < mel->n; m++) {
-                            if (mel->e[m].barline && fabs(mel->e[m].x - bar->x) < 1.2 * st[i].d) have = 1;
+                            if (mel->e[m].barline && fabs(mel->e[m].x - bar->x) < 1.2 * st[i].d) have = m;
                             if (pos == mel->n && mel->e[m].x > bar->x) pos = m;
                         }
-                        if (have || pos == 0) continue;   /* nothing before it: the start of the system */
+                        if (have >= 0) { mel->e[have].repeat |= bar->repeat; continue; }
+                        if (pos == 0) continue;   /* nothing before it: the start of the system */
                         Ev nb2 = *bar; nb2.final_bar = 0;
                         evlist_add(mel, nb2);
                         memmove(&mel->e[pos + 1], &mel->e[pos], sizeof(Ev) * (mel->n - 1 - pos));
@@ -225,7 +345,18 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
             OcrWord words[64];
             int ylim = i > 0 ? (int)(st[i - 1].y[st[i - 1].nlines - 1] + 1.5 * st[i - 1].d) : 0;
             int nw = ocr_chord_symbols(&b, oc, onc, olabels, &st[i], ylim, words, 64);
-            if (getenv("SC_TIME")) fprintf(stderr, "    melody staff %.3f s, chord names %.3f s\n", tr1 - tr0, tnow() - tr1);
+            int npm0 = npmarks;
+            find_road_marks(&b, oc, onc, olabels, &st[i], ylim, nl, pmarks, &npmarks, 1024);
+            /* "D.S. al Coda" and the like are stricter matches than chord names: a chord name
+               read inside such a phrase is a misreading */
+            for (int k = npm0; k < npmarks; k++) {
+                if (pmarks[k].kind != RM_DC && pmarks[k].kind != RM_DS && pmarks[k].kind != RM_FINE && pmarks[k].kind != RM_TOCODA) continue;
+                for (int w = 0; w < nw; w++)
+                    if (pmarks[k].x0 < words[w].x1 && pmarks[k].x1 > words[w].x0 && words[w].y0 >= pmarks[k].y0 - 2 * st[i].d && words[w].y0 <= pmarks[k].y1 + 2 * st[i].d) {
+                        if (getenv("SC_DEBUG")) fprintf(stderr, "  chord name inside a road-map text dropped\n");
+                        words[w] = words[--nw]; w--;
+                    }
+            }
             for (int k = 0; k < nw && nsym < 512; k++) {
                 syms[nsym].list = nl; syms[nsym].x = words[k].x0; syms[nsym].c = words[k].chord;
                 snprintf(syms[nsym].text, sizeof syms[nsym].text, "%s", words[k].text);
@@ -268,6 +399,44 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
                 for (int k = 0; k < e->npitch; k++) n->pitch[k] = e->pitch[k];
             }
             free(acl[a2].e);
+        }
+        /* road-map signs: their time from their position on the staff */
+        int music_end = 0;   /* the score's end is not finished yet: take it from the notes */
+        for (int k = 0; k < s->nnotes; k++) if (s->notes[k].start + s->notes[k].dur > music_end) music_end = s->notes[k].start + s->notes[k].dur;
+        for (int k = 0; k < npmarks; k++) {
+            const PendMark *p = &pmarks[k];
+            int start_type = p->kind == RM_VOLTA || p->kind == RM_SEGNO || p->kind == RM_CODA;
+            int sign = p->kind == RM_SEGNO || p->kind == RM_CODA;
+            double x = sign ? (p->x0 + p->x1) / 2 : start_type ? p->x0 + 0.6 * p->d : p->x1 - 0.3 * p->d;
+            int t = x_to_tick(anc, nanc, p->list, x);
+            if (t < 0) continue;
+            int m = 0; while (m + 1 < s->nmeasures && s->mstart[m + 1] <= t) m++;
+            /* a segno or coda sign is centred over the bar line where its section starts */
+            if (sign && m + 1 < s->nmeasures && t - s->mstart[m] > 0.6 * (s->mstart[m + 1] - s->mstart[m])) m++;
+            int ms = s->mstart[m], me = m + 1 < s->nmeasures ? s->mstart[m + 1] : music_end;
+            if (p->kind == RM_CODA) {
+                /* a coda sign right after "To Coda" belongs to it */
+                int part_of_tocoda = 0;
+                for (int j = 0; j < npmarks; j++) if (pmarks[j].kind == RM_TOCODA && pmarks[j].list == p->list && p->x0 - pmarks[j].x1 < 3 * p->d && p->x0 > pmarks[j].x0) part_of_tocoda = 1;
+                if (part_of_tocoda) continue;
+            }
+            if (p->kind == RM_DC || p->kind == RM_DS) {
+                /* jump texts are right-aligned to the bar line that ends their measure */
+                if (t - ms < 0.6 * (me - ms)) { if (getenv("SC_DEBUG")) fprintf(stderr, "  jump text not at a measure end: ignored\n"); continue; }
+                if (p->kind == RM_DS) {
+                    int have_segno = 0;
+                    for (int j = 0; j < npmarks; j++) if (pmarks[j].kind == RM_SEGNO) have_segno = 1;
+                    if (!have_segno) { score_warn(s, "\"D.S.\" without a segno sign: ignored"); continue; }
+                }
+            }
+            if (p->kind == RM_VOLTA) {
+                int t1 = x_to_tick(anc, nanc, p->list, p->x1 - 0.6 * p->d);
+                int m1 = m; while (m1 + 1 < s->nmeasures && s->mstart[m1 + 1] <= t1) m1++;
+                int me1 = m1 + 1 < s->nmeasures ? s->mstart[m1 + 1] : music_end;
+                score_add_mark(s, RM_VOLTA, ms, me1, p->n);
+            } else if (start_type) score_add_mark(s, p->kind, ms, ms, 0);
+            else score_add_mark(s, p->kind, me, me, p->n);
+            if (getenv("SC_DEBUG")) fprintf(stderr, "  road mark kind %d list %d x %.0f -> tick %d, measure %d (%d..%d)\n", p->kind, p->list, x, t, m + 1, ms, me);
         }
         /* play lines: each melody staff's system with its time -> x map */
         for (int l = 0; l < nl; l++) {

@@ -39,7 +39,7 @@ void score_init(Score *s) {
 void score_free(Score *s) {
     free(s->notes); free(s->chords); free(s->mstart); free(s->acc);
     for (int i = 0; i < s->nplines; i++) { free(s->plines[i].x); free(s->plines[i].t); }
-    free(s->plines);
+    free(s->plines); free(s->marks);
     for (int i = 0; i < s->npages; i++) free(s->page_pix[i]);
     memset(s, 0, sizeof *s);
 }

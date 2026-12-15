@@ -29,7 +29,7 @@ endif()
 # ---------------------------------------------------------------- core library (all C)
 add_library(sccore STATIC
   src/score.c src/abc.c src/guitar.c src/theory.c src/export.c src/player.c src/report.c
-  src/loader.c src/image.c src/util.c src/ip.c src/staff.c src/tab.c src/ocr.c src/jianpu.c src/omr.c
+  src/loader.c src/image.c src/util.c src/ip.c src/staff.c src/tab.c src/ocr.c src/jianpu.c src/omr.c src/road.c
   third_party/cJSON.c)
 target_include_directories(sccore PUBLIC src third_party)
 if(NOT WIN32)

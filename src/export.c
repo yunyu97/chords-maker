@@ -52,40 +52,52 @@ int midi_write(const Score *s, const char *path, const int *chord_tick, const in
     if (!f) return 0;
     fputs("MThd", f); put32(f, 6); fputc(0, f); fputc(1, f); fputc(0, f); fputc(1 + (nchords ? 1 : 0) + (s->nacc ? 1 : 0), f);
     fputc(TPQ >> 8, f); fputc(TPQ & 0xFF, f);
-    MEv *ev = malloc(sizeof(MEv) * ((s->nnotes + s->nacc) * SC_MAXPITCH * 2 + nchords * 12 + 4));
+    /* events follow the order of playing (repeats, endings, jumps) */
+    PlaySpan *sp; int nsp = score_play_spans(s, &sp);
+    int pt[256];
+    MEv *ev = malloc(sizeof(MEv) * ((size_t)(s->nnotes + s->nacc) * SC_MAXPITCH * 2 + nchords * 12 + 4) * nsp);
     int n = 0;
     for (int i = 0; i < s->nnotes; i++) {
         const Note *nt = &s->notes[i];
         /* a tied-into note is not struck again */
         int tied_in = (i > 0 && s->notes[i - 1].tie_next && s->notes[i - 1].npitch && nt->npitch && s->notes[i - 1].pitch[0] == nt->pitch[0]);
-        for (int k = 0; k < nt->npitch; k++) {
-            int dur = nt->dur;
-            if (tied_in) break;
-            for (int j = i; j + 1 < s->nnotes && s->notes[j].tie_next && s->notes[j + 1].npitch && s->notes[j + 1].pitch[0] == nt->pitch[0]; j++) dur += s->notes[j + 1].dur;
-            ev[n].tick = nt->start; ev[n].b[0] = 0x90; ev[n].b[1] = nt->pitch[k]; ev[n].b[2] = 90; ev[n].n = 3; n++;
-            ev[n].tick = nt->start + dur - 1; ev[n].b[0] = 0x80; ev[n].b[1] = nt->pitch[k]; ev[n].b[2] = 0; ev[n].n = 3; n++;
-        }
+        if (tied_in) continue;
+        int dur = nt->dur;
+        for (int j = i; j + 1 < s->nnotes && s->notes[j].tie_next && s->notes[j + 1].npitch && s->notes[j + 1].pitch[0] == nt->pitch[0]; j++) dur += s->notes[j + 1].dur;
+        int np = play_spans_perf(sp, nsp, nt->start, pt, 256);
+        for (int r = 0; r < np; r++)
+            for (int k = 0; k < nt->npitch; k++) {
+                ev[n].tick = pt[r]; ev[n].b[0] = 0x90; ev[n].b[1] = nt->pitch[k]; ev[n].b[2] = 90; ev[n].n = 3; n++;
+                ev[n].tick = pt[r] + dur - 1; ev[n].b[0] = 0x80; ev[n].b[1] = nt->pitch[k]; ev[n].b[2] = 0; ev[n].n = 3; n++;
+            }
     }
     write_track(f, ev, n, 0, 0, s->tempo, "Melody (piano)");
     if (nchords) {
         n = 0;
-        for (int i = 0; i < nchords; i++)
-            for (int k = 0; k < 6; k++) {
-                if (vm[i][k] <= 0) continue;
-                ev[n].tick = chord_tick[i] + k * 12; ev[n].b[0] = 0x91; ev[n].b[1] = vm[i][k]; ev[n].b[2] = 70; ev[n].n = 3; n++;
-                ev[n].tick = chord_tick[i] + chord_len[i] - 1; ev[n].b[0] = 0x81; ev[n].b[1] = vm[i][k]; ev[n].b[2] = 0; ev[n].n = 3; n++;
-            }
+        for (int i = 0; i < nchords; i++) {
+            int np = play_spans_perf(sp, nsp, chord_tick[i], pt, 256);
+            for (int r = 0; r < np; r++)
+                for (int k = 0; k < 6; k++) {
+                    if (vm[i][k] <= 0) continue;
+                    ev[n].tick = pt[r] + k * 12; ev[n].b[0] = 0x91; ev[n].b[1] = vm[i][k]; ev[n].b[2] = 70; ev[n].n = 3; n++;
+                    ev[n].tick = pt[r] + chord_len[i] - 1; ev[n].b[0] = 0x81; ev[n].b[1] = vm[i][k]; ev[n].b[2] = 0; ev[n].n = 3; n++;
+                }
+        }
         write_track(f, ev, n, 25, 1, 0, "Chords (acoustic guitar)");
     }
     if (s->nacc) {
         n = 0;
-        for (int i = 0; i < s->nacc; i++)
-            for (int k = 0; k < s->acc[i].npitch; k++) {
-                ev[n].tick = s->acc[i].start; ev[n].b[0] = 0x92; ev[n].b[1] = s->acc[i].pitch[k]; ev[n].b[2] = 60; ev[n].n = 3; n++;
-                ev[n].tick = s->acc[i].start + s->acc[i].dur - 1; ev[n].b[0] = 0x82; ev[n].b[1] = s->acc[i].pitch[k]; ev[n].b[2] = 0; ev[n].n = 3; n++;
-            }
+        for (int i = 0; i < s->nacc; i++) {
+            int np = play_spans_perf(sp, nsp, s->acc[i].start, pt, 256);
+            for (int r = 0; r < np; r++)
+                for (int k = 0; k < s->acc[i].npitch; k++) {
+                    ev[n].tick = pt[r]; ev[n].b[0] = 0x92; ev[n].b[1] = s->acc[i].pitch[k]; ev[n].b[2] = 60; ev[n].n = 3; n++;
+                    ev[n].tick = pt[r] + s->acc[i].dur - 1; ev[n].b[0] = 0x82; ev[n].b[1] = s->acc[i].pitch[k]; ev[n].b[2] = 0; ev[n].n = 3; n++;
+                }
+        }
         write_track(f, ev, n, 0, 2, 0, "Piano accompaniment");
     }
+    free(sp);
     free(ev);
     fclose(f);
     return 1;
@@ -123,6 +135,8 @@ static void xml_type(int dur, const char **type, int *dots) {
     for (int i = 0; i < 6; i++) if (dur >= T[i].t) { *type = T[i].n; return; }
 }
 
+static char xml_volta_n[32];
+
 int musicxml_write(const Score *s, const char *path, const ScChord *chords, const int *chord_tick, int nchords) {
     FILE *f = fopen(path, "w");
     if (!f) return 0;
@@ -136,6 +150,21 @@ int musicxml_write(const Score *s, const char *path, const ScChord *chords, cons
     for (int m = 0; m < s->nmeasures; m++) {
         int a = s->mstart[m], b = (m + 1 < s->nmeasures) ? s->mstart[m + 1] : 1 << 30;
         fprintf(f, "<measure number=\"%d\"%s>\n", m + 1, (m == 0 && s->pickup) ? " implicit=\"yes\"" : "");
+        int volta, jump, al, mf = score_measure_flags(s, m, &volta, &jump, &al);
+        if (mf & MF_VOLTA_START) {
+            /* "1, 2" style ending numbers from the pass mask */
+            xml_volta_n[0] = 0;
+            for (int v = 0; v < 9; v++) if (volta & (1 << v)) snprintf(xml_volta_n + strlen(xml_volta_n), sizeof xml_volta_n - strlen(xml_volta_n), "%s%d", xml_volta_n[0] ? ", " : "", v + 1);
+        }
+        if (mf & (MF_REPEAT_START | MF_VOLTA_START)) {
+            fprintf(f, "<barline location=\"left\">");
+            if (mf & MF_REPEAT_START) fprintf(f, "<bar-style>heavy-light</bar-style>");
+            if (mf & MF_VOLTA_START) fprintf(f, "<ending number=\"%s\" type=\"start\">%s.</ending>", xml_volta_n, xml_volta_n);
+            if (mf & MF_REPEAT_START) fprintf(f, "<repeat direction=\"forward\"/>");
+            fprintf(f, "</barline>\n");
+        }
+        if (mf & MF_SEGNO) fprintf(f, "<direction placement=\"above\"><direction-type><segno/></direction-type><sound segno=\"s1\"/></direction>\n");
+        if (mf & MF_CODA) fprintf(f, "<direction placement=\"above\"><direction-type><coda/></direction-type><sound coda=\"c1\"/></direction>\n");
         if (m == 0)
             fprintf(f, "<attributes><divisions>%d</divisions><key><fifths>%d</fifths><mode>%s</mode></key>"
                        "<time><beats>%d</beats><beat-type>%d</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>\n"
@@ -180,6 +209,20 @@ int musicxml_write(const Score *s, const char *path, const ScChord *chords, cons
             ni++;
         }
         (void)a;
+        if (mf & MF_FINE) fprintf(f, "<direction placement=\"below\"><direction-type><words font-style=\"italic\">Fine</words></direction-type><sound fine=\"yes\"/></direction>\n");
+        if (mf & MF_TOCODA) fprintf(f, "<direction placement=\"above\"><direction-type><words>To Coda</words></direction-type><sound tocoda=\"c1\"/></direction>\n");
+        if (mf & MF_JUMP) {
+            static const char *alw[] = {"", " al Fine", " al Coda"};
+            fprintf(f, "<direction placement=\"above\"><direction-type><words font-style=\"italic\">%s%s</words></direction-type><sound %s=\"%s\"/></direction>\n",
+                    jump == RM_DC ? "D.C." : "D.S.", alw[al >= 0 && al <= 2 ? al : 0], jump == RM_DC ? "dacapo" : "dalsegno", jump == RM_DC ? "yes" : "s1");
+        }
+        if (mf & (MF_REPEAT_END | MF_VOLTA_END)) {
+            fprintf(f, "<barline location=\"right\">");
+            if (mf & MF_REPEAT_END) fprintf(f, "<bar-style>light-heavy</bar-style>");
+            if (mf & MF_VOLTA_END) fprintf(f, "<ending number=\"%s\" type=\"%s\"/>", xml_volta_n, (mf & MF_REPEAT_END) ? "stop" : "discontinue");
+            if (mf & MF_REPEAT_END) fprintf(f, "<repeat direction=\"backward\"/>");
+            fprintf(f, "</barline>\n");
+        }
         fprintf(f, "</measure>\n");
     }
     fprintf(f, "</part>\n</score-partwise>\n");
@@ -237,24 +280,70 @@ static void ly_event(FILE *f, const Note *n, int flats, int dur, int is_chordnam
     }
 }
 
+/* road-map marks at the start of measure m (skip_bar: its repeat bar was already written) */
+static void ly_marks_start(FILE *f, const Score *s, int m, int skip_bar) {
+    int v, j, a, fl = score_measure_flags(s, m, &v, &j, &a);
+    if ((fl & MF_REPEAT_START) && !skip_bar) fputs("\\bar \".|:\" ", f);
+    if (fl & MF_SEGNO) fputs("\\mark \\markup { \\musicglyph \"scripts.segno\" } ", f);
+    if (fl & MF_VOLTA_START) {
+        char t[32] = ""; for (int b = 0; b < 9; b++) if (v & (1 << b)) { char x[4]; sprintf(x, "%d.", b + 1); strcat(t, x); }
+        fprintf(f, "\\set Score.repeatCommands = #'((volta \"%s\")) ", t);
+    }
+}
+
+/* marks at the end of measure m; returns 1 when a repeat-start bar for the next measure was written */
+static int ly_marks_end(FILE *f, const Score *s, int m) {
+    int v, j, a, fl = score_measure_flags(s, m, &v, &j, &a), wrote_start = 0;
+    const char *txt = NULL;
+    if (fl & MF_TOCODA) txt = "To Coda";
+    if (fl & MF_FINE) txt = "Fine";
+    if (fl & MF_JUMP) txt = j == RM_DC ? (a == AL_FINE ? "D.C. al Fine" : a == AL_CODA ? "D.C. al Coda" : "D.C.")
+                                       : (a == AL_FINE ? "D.S. al Fine" : a == AL_CODA ? "D.S. al Coda" : "D.S.");
+    if (txt) fprintf(f, "\\once \\override Score.RehearsalMark.break-visibility = #begin-of-line-invisible "
+                        "\\once \\override Score.RehearsalMark.self-alignment-X = #RIGHT \\mark \\markup { \\small \\italic \"%s\" } ", txt);
+    if (fl & MF_VOLTA_END) fputs("\\set Score.repeatCommands = #'((volta #f)) ", f);
+    int next_rs = 0;
+    if (m + 1 < s->nmeasures) { int v2, j2, a2; next_rs = (score_measure_flags(s, m + 1, &v2, &j2, &a2) & MF_REPEAT_START) != 0; }
+    if (fl & MF_REPEAT_END) { fputs(next_rs ? "\\bar \":|.|:\" " : "\\bar \":|.\" ", f); wrote_start = next_rs; }
+    return wrote_start;
+}
+
 static void ly_notes(FILE *f, const Score *s, int flats, int tab) {
     int ml = score_measure_len(s);
+    (void)tab;
     if (s->pickup) { char d[8]; ly_dur_piece(s->pickup, d); fprintf(f, "\\partial %s ", d); }
+    int cur = -1, skip_bar = 0;
     for (int i = 0; i < s->nnotes; i++) {
         const Note *n = &s->notes[i];
+        if (n->measure != cur) {
+            if (cur >= 0) { skip_bar = ly_marks_end(f, s, cur); fputs("|\n  ", f); }
+            cur = n->measure;
+            ly_marks_start(f, s, cur, skip_bar);
+            skip_bar = 0;
+        }
         /* split notes that cross a bar line */
         int a = n->start, b = n->start + n->dur;
         int m = n->measure;
+        int first_in_measure = (i == 0 || s->notes[i - 1].measure != n->measure);
         while (a < b) {
             int mend = (m + 1 < s->nmeasures) ? s->mstart[m + 1] : a + ml * 8;
             int e = b < mend ? b : mend;
             ly_event(f, n, flats, e - a, 0, NULL, (e < b) || n->tie_next);
+            if (first_in_measure && a == n->start) {
+                /* the coda sign goes on the first note of the coda (a \mark there would clash
+                   with a jump text at the same bar line) */
+                int v, j, al, fl = score_measure_flags(s, n->measure, &v, &j, &al);
+                if (fl & MF_CODA) fputs("^\\markup { \\musicglyph \"scripts.coda\" } ", f);
+            }
             a = e; m++;
         }
-        if (tab && n->npitch) {}
-        if (i + 1 < s->nnotes && s->notes[i + 1].measure != n->measure) fputs("|\n  ", f);
     }
-    fputs("\\bar \"|.\"\n", f);
+    if (cur >= 0) {
+        int v, j, a, fl = score_measure_flags(s, cur, &v, &j, &a);
+        ly_marks_end(f, s, cur);
+        if (!(fl & MF_REPEAT_END)) fputs("\\bar \"|.\"", f);
+    }
+    fputs("\n", f);
 }
 
 int lilypond_write(const Score *s, const char *path, int style) {

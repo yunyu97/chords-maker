@@ -35,6 +35,16 @@ void report_print(FILE *f, const Score *s, const Suggestion sg[NLEVELS], const G
     int nn = 0; for (int i = 0; i < s->nnotes; i++) if (s->notes[i].npitch) nn++;
     fprintf(f, "Notes:     %d notes, %d rests, %d printed chord symbols\n", nn, s->nnotes - nn, s->nchords);
     if (s->nacc) fprintf(f, "Piano:     %d accompaniment chords/notes (used as harmony, not as the melody)\n", s->nacc);
+    {
+        /* the order of playing, as measure numbers, when it is not simply 1..n */
+        int ws[1024], wl[1024], n = score_play_segments(s, ws, wl, 1024), straight = n == s->nmeasures;
+        for (int i = 0; straight && i < n; i++) if (ws[i] != s->mstart[i]) straight = 0;
+        if (!straight) {
+            fprintf(f, "Order:     ");
+            for (int i = 0; i < n; i++) { int m = 0; while (m + 1 < s->nmeasures && s->mstart[m + 1] <= ws[i]) m++; fprintf(f, "%s%d", i ? " " : "", m + 1); }
+            fprintf(f, "  (%d measures played)\n", n);
+        }
+    }
     if (s->warnings[0]) fprintf(f, "Warnings:\n%s", s->warnings);
     if (getenv("SC_DEBUG")) for (int i = 0; i < s->nplines; i++)
         fprintf(f, "  line %d: page %d y %.0f..%.0f, %d anchors, ticks %d..%d, x %.0f..%.0f\n", i, s->plines[i].page, s->plines[i].y0, s->plines[i].y1,

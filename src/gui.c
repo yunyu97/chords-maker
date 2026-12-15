@@ -264,7 +264,15 @@ static void draw_side(Rectangle area) {
     key_name(&app.s, k);
     snprintf(line, sizeof line, "%s", app.s.title);
     text(line, x, y, 22, INK); y += 28;
-    snprintf(line, sizeof line, "Key %s   Time %d/%d   %d measures", k, app.s.ts_num, app.s.ts_den, app.s.nmeasures);
+    {
+        /* repeats, endings and jumps make the song longer than the page */
+        static int ws[1024], wl[1024];
+        int played = score_play_segments(&app.s, ws, wl, 1024);
+        if (played != app.s.nmeasures)
+            snprintf(line, sizeof line, "Key %s   Time %d/%d   %d measures (%d played with repeats)", k, app.s.ts_num, app.s.ts_den, app.s.nmeasures, played);
+        else
+            snprintf(line, sizeof line, "Key %s   Time %d/%d   %d measures", k, app.s.ts_num, app.s.ts_den, app.s.nmeasures);
+    }
     text(line, x, y, 18, INK); y += 24;
     const Suggestion *g = &app.sg[app.level];
     if (g->capo) { snprintf(line, sizeof line, "Capo on fret %d (shapes shown; sounding chord in brackets)", g->capo); text(line, x, y, 17, ACCENT); }

@@ -57,6 +57,22 @@ int jianpu_read_page(const Bin *b, int page, Score *s) {
     }
     /* sort rows top to bottom */
     for (int a = 1; a < nrow; a++) { double y = rowy[a]; int cnt = rown[a], j = a; while (j > 0 && rowy[j - 1] > y) { rowy[j] = rowy[j - 1]; rown[j] = rown[j - 1]; j--; } rowy[j] = y; rown[j] = cnt; }
+    /* a text line (the title) has a few digit-like letters among many others: a music row is
+       mostly digits (bar lines are taller, dashes and dots smaller) */
+    for (int r = 0; r < nrow; r++) {
+        if (rown[r] < 4) continue;
+        int all = 0;
+        for (int k = 0; k < nc; k++) {
+            int h = c[k].y1 - c[k].y0 + 1;
+            double cy = (c[k].y0 + c[k].y1) / 2.0;
+            if (h < 0.55 * hd || h > 1.4 * hd || fabs(cy - rowy[r]) > 0.45 * hd) continue;
+            all++;
+        }
+        if (rown[r] < 0.6 * all) {
+            if (getenv("SC_DEBUG")) fprintf(stderr, "jianpu: row y%.0f is text (%d digit-like of %d)\n", rowy[r], rown[r], all);
+            rown[r] = 0;
+        }
+    }
     int nmusic = 0; for (int r = 0; r < nrow; r++) if (rown[r] >= 4) nmusic++;
     if (getenv("SC_DEBUG")) { fprintf(stderr, "jianpu: %d digit-like comps, hd=%d, rows:", n, hd); for (int r = 0; r < nrow; r++) fprintf(stderr, " y%.0f(%d)", rowy[r], rown[r]); fprintf(stderr, "\n"); }
     if (nmusic == 0) { free(jd); free(c); free(labels); return 0; }

@@ -30,6 +30,7 @@ static const int CLASSES[] = {
     '0','1','2','3','4','5','6','7','8','9',
     'A','B','C','D','E','F','G','M',
     'a','b','d','g','i','j','m','o','s','u',
+    'S','T','c','e','l','n','p','.',
     '#','+','-','/','(',')','=',
     0x266F /* sharp */, 0x266D /* flat */, 0x25B3 /* white triangle */, 0x0394 /* Delta */,
     0x00B0 /* degree */, 0x00F8 /* o-slash */,
@@ -86,7 +87,8 @@ int ocr_init(void) {
     const char *fonts[] = {"fonts/DejaVuSans.ttf", "fonts/DejaVuSerif.ttf", "fonts/DejaVuSans-Bold.ttf",
                            "fonts/LiberationSans-Regular.ttf", "fonts/LiberationSans-Bold.ttf",
                            "fonts/LiberationSerif-Regular.ttf", "fonts/LiberationSerif-Bold.ttf",
-                           "fonts/DejaVuSerif-Bold.ttf", "fonts/NotoSans-Regular.ttf", "fonts/texgyreschola-regular.otf", "fonts/texgyreschola-bold.otf", NULL};
+                           "fonts/DejaVuSerif-Bold.ttf", "fonts/NotoSans-Regular.ttf", "fonts/texgyreschola-regular.otf", "fonts/texgyreschola-bold.otf",
+                           "fonts/texgyreschola-italic.otf", "fonts/LiberationSerif-Italic.ttf", NULL};
     char path[1100];
     for (int i = 0; fonts[i]; i++) if (sc_find_data(fonts[i], path, sizeof path)) add_font(path);
     ocr_ready = ntmpl > 0;
@@ -299,7 +301,7 @@ static int collect_glyphs(const Comp *c, int nc, int x0, int y0, int x1, int y1,
             int gapy = b->y0 > a->y1 ? b->y0 - a->y1 : a->y0 - b->y1;
             int small = (long)wb * hb * 4 < (long)wa * ha;   /* b is much smaller (an i-dot) */
             int bars = (hb * 3 < wb && ha * 3 < wa && abs(wa - wb) < wa / 3);  /* = sign */
-            if (ov >= narrow * 6 / 10 && gapy < ha && (small || bars) && a->nid < 4) {
+            if (ov >= narrow * 6 / 10 && gapy >= 0 && gapy < ha && (small || bars) && a->nid < 4) {   /* a dot above or a bar below, not an overhang */
                 if (b->x0 < a->x0) a->x0 = b->x0; if (b->x1 > a->x1) a->x1 = b->x1;
                 if (b->y0 < a->y0) a->y0 = b->y0; if (b->y1 > a->y1) a->y1 = b->y1;
                 for (int k = 0; k < b->nid && a->nid < 4; k++) a->ids[a->nid++] = b->ids[k];
@@ -488,4 +490,188 @@ int chordsheet_read_page(const Bin *b, int page, Score *s) {
     if (found) { s->src = SRC_CHORDSHEET; s->end_tick = tick; }
     free(lg); free(bars); free(line); free(g); free(c); free(labels);
     return found > 0;
+}
+
+/* ------------------------------------------------------------------ road-map texts */
+
+static const char *ROAD_WORDS[] = {"D.C.", "D.S.", "al", "Fine", "Coda", "To", "to", "Da", "Capo", "Dal", "Segno", "fine", NULL};
+
+/* best vocabulary word for n classified glyphs; cost in *cost */
+static const char *decode_road_word(Glyph *g, int n, int hmax, float *cost_out) {
+    float best = 1e9f; const char *bw = NULL;
+    for (int v = 0; ROAD_WORDS[v]; v++) {
+        if ((int)strlen(ROAD_WORDS[v]) != n) continue;
+        float cost = 0, worst = 0;
+        for (int k = 0; k < n; k++) {
+            int cp = ROAD_WORDS[v][k];
+            float d = dist_of(&g[k], cp);
+            if (cp == '.') {   /* a full stop: just a small dot near the baseline */
+                int w = g[k].x1 - g[k].x0 + 1, h = g[k].y1 - g[k].y0 + 1;
+                d = (w < hmax / 3 && h < hmax / 3) ? 5 : 80;
+            }
+            cost += d; if (d > worst) worst = d;
+        }
+        cost /= n;
+        if (worst > 70) cost += 30;
+        if (cost < best) { best = cost; bw = ROAD_WORDS[v]; }
+    }
+    *cost_out = best;
+    return bw;
+}
+
+/* words like "D.S. al Coda" or "Fine" in a rectangle; kind RM_* and al for D.C./D.S. */
+int ocr_road_texts(const Bin *b, const Comp *c, int nc, const int *labels, int x0, int y0, int x1, int y1, int maxh, RoadText *out, int max) {
+    if (!ocr_init()) return 0;
+    Glyph *g = malloc(sizeof(Glyph) * 1024);
+    int n = collect_glyphs(c, nc, x0, y0, x1, y1, 0, maxh, g, 1024, NULL);
+    /* text lines from the letters; full stops and other tiny marks then join the line of the
+       letter right beside them */
+    int *line = malloc(sizeof(int) * (n + 1)), nl = 0;
+    double ly[128]; int lh[128];
+    int medh = 0;
+    {
+        int *hs = malloc(sizeof(int) * (n + 1));
+        for (int i = 0; i < n; i++) hs[i] = g[i].y1 - g[i].y0 + 1;
+        for (int i = 1; i < n; i++) { int v = hs[i], j = i; while (j > 0 && hs[j - 1] > v) { hs[j] = hs[j - 1]; j--; } hs[j] = v; }
+        medh = n ? hs[n / 2] : 0;
+        free(hs);
+    }
+    for (int i = 0; i < n; i++) {
+        double cy = (g[i].y0 + g[i].y1) / 2.0; int h = g[i].y1 - g[i].y0 + 1;
+        line[i] = -1;
+        if (h < 0.4 * medh) continue;
+        /* same line: close vertically and of a similar size (a title is much bigger) */
+        int best = -1; double bd = 1e9;
+        for (int l = 0; l < nl; l++) {
+            double dy = fabs(ly[l] - cy);
+            if (dy < 0.6 * (h > lh[l] ? h : lh[l]) && h < 1.8 * lh[l] && lh[l] < 1.8 * h && dy < bd) { bd = dy; best = l; }
+        }
+        if (best < 0 && nl < 128) { best = nl++; ly[best] = cy; lh[best] = h; }
+        line[i] = best;
+        if (best >= 0 && h > lh[best]) { lh[best] = h; ly[best] = cy; }
+    }
+    for (int i = 0; i < n; i++) {
+        if (line[i] >= 0) continue;
+        int best = -1, bg = 1 << 30;
+        for (int j = 0; j < n; j++) {
+            if (line[j] < 0 || j == i) continue;
+            int gap = g[i].x0 > g[j].x1 ? g[i].x0 - g[j].x1 : g[j].x0 > g[i].x1 ? g[j].x0 - g[i].x1 : 0;
+            int hj = g[j].y1 - g[j].y0 + 1;
+            if (gap > 1.2 * hj || g[i].y1 < g[j].y0 - 0.2 * hj || g[i].y0 > g[j].y1 + 0.2 * hj) continue;
+            if (gap < bg) { bg = gap; best = line[j]; }
+        }
+        line[i] = best;
+    }
+    int nout = 0;
+    Glyph *lg = malloc(sizeof(Glyph) * (n + 1));
+    for (int l = 0; l < nl && nout < max; l++) {
+        int m = 0;
+        for (int i = 0; i < n; i++) if (line[i] == l) lg[m++] = g[i];
+        if (m < 2) continue;
+        /* words by gaps; decode each against the vocabulary */
+        char words[16][12]; int wx0[16], wx1[16], wy0[16], wy1[16], nw = 0;
+        int i = 0;
+        while (i < m && nw < 16) {
+            int j = i + 1, hmax = lh[l];
+            for (;;) {
+                if (j >= m) break;
+                int gap = lg[j].x0 - lg[j - 1].x1;
+                /* judge the gap against the letters next to it, not the tallest on the line */
+                int ha = lg[j - 1].y1 - lg[j - 1].y0 + 1, hb = lg[j].y1 - lg[j].y0 + 1;
+                hmax = ha > hb ? ha : hb;
+                if (hmax < medh) hmax = medh;
+                /* a full stop sits in its own gap: "D.S." stays one word; after "D." the "S" follows closely */
+                int tiny = hb < hmax / 3;
+                int after_dot = ha < hmax / 3;
+                if (gap < hmax * (tiny ? 0.75 : after_dot ? 0.3 : 0.38)) j++; else break;
+            }
+            float best = 1e9f; const char *bw = NULL;
+            for (int k = i; k < j; k++) glyph_classify(b, labels, &lg[k]);
+            bw = decode_road_word(lg + i, j - i, hmax, &best);
+            /* italic overhangs make uneven gaps and touching letters: try the word together
+               with the next one, and with a wide blob cut at its thinnest column */
+            int j_next = j;
+            if (j < m && lg[j].x0 - lg[j - 1].x1 < hmax * 0.9) {
+                j_next = j + 1;
+                while (j_next < m && lg[j_next].x0 - lg[j_next - 1].x1 < hmax * 0.38) j_next++;
+                for (int k = j; k < j_next; k++) glyph_classify(b, labels, &lg[k]);
+            }
+            for (int variant = 0; variant < 4 && (!bw || best >= 30); variant++) {
+                int jj = (variant & 1) ? j_next : j;
+                if ((variant & 1) && jj == j) continue;
+                if (!(variant & 2)) {
+                    float b2; const char *w2 = decode_road_word(lg + i, jj - i, hmax, &b2);
+                    if (w2 && b2 < 30) { bw = w2; best = b2; j = jj; }
+                    continue;
+                }
+                for (int k = i; k < jj && (!bw || best >= 30) && jj - i < 10; k++) {
+                    int w = lg[k].x1 - lg[k].x0 + 1, h = lg[k].y1 - lg[k].y0 + 1;
+                    if (w < 0.85 * h) continue;
+                    int cut = -1, mn = 1 << 30;
+                    for (int x = lg[k].x0 + (int)(0.35 * w); x <= lg[k].x0 + (int)(0.75 * w); x++) {
+                        int ink = 0; for (int y = lg[k].y0; y <= lg[k].y1; y++) ink += bin_get(b, x, y);
+                        if (ink < mn) { mn = ink; cut = x; }
+                    }
+                    if (cut < 0) continue;
+                    Glyph tmp[12]; int tn = 0;
+                    for (int q = i; q < jj && tn < 11; q++) {
+                        if (q != k) { tmp[tn++] = lg[q]; continue; }
+                        tmp[tn] = lg[q]; tmp[tn].x1 = cut; tn++;
+                        tmp[tn] = lg[q]; tmp[tn].x0 = cut + 1; tn++;
+                    }
+                    for (int q = 0; q < tn; q++) glyph_classify(b, labels, &tmp[q]);
+                    float b3; const char *w3 = decode_road_word(tmp, tn, hmax, &b3);
+                    if (getenv("SC_DEBUG") && atoi(getenv("SC_DEBUG")) > 2) fprintf(stderr, "    split try %d glyphs cut %d -> %s %.1f\n", tn, cut, w3 ? w3 : "-", b3);
+                    if (w3 && b3 < 85) {
+                        /* the cut pieces of touching letters match poorly; the letters that were
+                           not cut must match well for the reading to count */
+                        float other = 0; int no = 0, ksplit = k - i;
+                        for (int q = 0; q < tn; q++) {
+                            if (q == ksplit || q == ksplit + 1) continue;
+                            int cp = w3[q];
+                            float dq = cp == '.' ? 5 : dist_of(&tmp[q], cp);
+                            other += dq; no++;
+                        }
+                        if (no >= 2 && other / no < 22) { bw = w3; best = 29; j = jj; }
+                    }
+                }
+            }
+            int len = j - i;
+            if (getenv("SC_DEBUG") && atoi(getenv("SC_DEBUG")) > 1) {
+                fprintf(stderr, "   road word of %d glyphs at %d,%d -> %s (%.1f):", len, lg[i].x0, lg[i].y0, bw ? bw : "-", best);
+                for (int k = i; k < j; k++) fprintf(stderr, " [%d,%d %dx%d]", lg[k].x0, lg[k].y0, lg[k].x1 - lg[k].x0 + 1, lg[k].y1 - lg[k].y0 + 1);
+                fprintf(stderr, "\n");
+            }
+            if (bw && best < 30) {
+                snprintf(words[nw], 12, "%s", bw);
+                wx0[nw] = lg[i].x0; wx1[nw] = lg[j - 1].x1;
+                wy0[nw] = lg[i].y0; wy1[nw] = lg[i].y1;
+                for (int k = i; k < j; k++) { if (lg[k].y0 < wy0[nw]) wy0[nw] = lg[k].y0; if (lg[k].y1 > wy1[nw]) wy1[nw] = lg[k].y1; }
+                nw++;
+            } else if (nw < 16) { words[nw][0] = 0; wx0[nw] = lg[i].x0; wx1[nw] = lg[j - 1].x1; wy0[nw] = lg[i].y0; wy1[nw] = lg[i].y1; nw++; }
+            i = j;
+        }
+        /* phrases */
+        for (int w = 0; w < nw && nout < max; w++) {
+            const char *a = words[w];
+            int kind = -1, al = AL_END, last = w;
+            if (!strncmp(a, "D.C", 3) || !strncmp(a, "D.S", 3)) kind = a[2] == 'C' ? RM_DC : RM_DS;
+            else if ((!strcmp(a, "Da") || !strcmp(a, "Dal")) && w + 1 < nw && (!strcmp(words[w + 1], "Capo") || !strcmp(words[w + 1], "Segno"))) {
+                kind = !strcmp(words[w + 1], "Capo") ? RM_DC : RM_DS; last = w + 1;
+            } else if (!strcmp(a, "Fine") || !strcmp(a, "fine")) kind = RM_FINE;
+            else if ((!strcmp(a, "To") || !strcmp(a, "to")) && w + 1 < nw && !strcmp(words[w + 1], "Coda")) { kind = RM_TOCODA; last = w + 1; }
+            if (kind < 0) continue;
+            if ((kind == RM_DC || kind == RM_DS) && last + 2 < nw + 1 && last + 1 < nw && !strcmp(words[last + 1], "al") && last + 2 < nw) {
+                if (!strcmp(words[last + 2], "Fine") || !strcmp(words[last + 2], "fine")) { al = AL_FINE; last += 2; }
+                else if (!strcmp(words[last + 2], "Coda")) { al = AL_CODA; last += 2; }
+            }
+            RoadText *r = &out[nout++];
+            r->kind = kind; r->al = al;
+            r->x0 = wx0[w]; r->x1 = wx1[last]; r->y0 = wy0[w]; r->y1 = wy1[w];
+            if (getenv("SC_DEBUG")) fprintf(stderr, "  road text kind %d al %d at %d..%d,%d\n", kind, al, r->x0, r->x1, r->y0);
+            w = last;
+        }
+    }
+    free(lg); free(line); free(g);
+    return nout;
 }

@@ -68,6 +68,7 @@ int abc_read_string(const char *text, Score *s) {
     int pending_tie = 0;
     int bar_started_at = 0, first_bar = 1;
     int broken = 0;            /* pending broken-rhythm factor for next note: +1 longer, -1 shorter */
+    int open_volta = -1;       /* index of an ending whose end is not known yet */
     int tuplet_left = 0, tuplet_num = 1, tuplet_den = 1;
     char pending_chord[32] = "";
     int nm = 0;
@@ -119,17 +120,53 @@ int abc_read_string(const char *text, Score *s) {
                 p = q + 1;
                 continue;
             }
-            if (c == '!' || c == '+') { const char *q = strchr(p + 1, c); p = q ? q + 1 : p + 1; continue; }
+            if (c == '!' || c == '+') {
+                /* decorations; the road-map ones are kept */
+                const char *q = strchr(p + 1, c);
+                if (q) {
+                    char d[32]; size_t n = q - p - 1; if (n > 31) n = 31;
+                    memcpy(d, p + 1, n); d[n] = 0;
+                    if (!strcmp(d, "segno")) score_add_mark(s, RM_SEGNO, tick, tick, 0);
+                    else if (!strcmp(d, "coda")) score_add_mark(s, RM_CODA, tick, tick, 0);
+                    else if (!strcmp(d, "fine")) score_add_mark(s, RM_FINE, tick, tick, 0);
+                    else if (!strcmp(d, "dacoda") || !strcmp(d, "tocoda")) score_add_mark(s, RM_TOCODA, tick, tick, 0);
+                    else if (!strcmp(d, "D.C.") || !strcmp(d, "dacapo")) score_add_mark(s, RM_DC, tick, tick, AL_END);
+                    else if (!strcmp(d, "D.C.alfine")) score_add_mark(s, RM_DC, tick, tick, AL_FINE);
+                    else if (!strcmp(d, "D.C.alcoda")) score_add_mark(s, RM_DC, tick, tick, AL_CODA);
+                    else if (!strcmp(d, "D.S.")) score_add_mark(s, RM_DS, tick, tick, AL_END);
+                    else if (!strcmp(d, "D.S.alfine")) score_add_mark(s, RM_DS, tick, tick, AL_FINE);
+                    else if (!strcmp(d, "D.S.alcoda")) score_add_mark(s, RM_DS, tick, tick, AL_CODA);
+                }
+                p = q ? q + 1 : p + 1;
+                continue;
+            }
             if (c == '{') { const char *q = strchr(p, '}'); p = q ? q + 1 : p + 1; continue; }
             if (c == '|' || c == ':' || (c == '[' && (p[1] == '|' || isdigit((unsigned char)p[1])))) {
-                /* bar line (also :|, |:, ||, |], [|, [1 ) */
-                int is_bar = 0;
-                while (*p == '|' || *p == ':' || *p == ']' || (*p == '[' && (p[1] == '|' || isdigit((unsigned char)p[1])))) {
-                    if (*p == '|') is_bar = 1;
-                    if (*p == '[' && isdigit((unsigned char)p[1])) { p += 2; continue; }
+                /* bar line: |, ||, |], [|, with repeats |: :| :: and endings [1 |1 :|2 [1,2 */
+                char tok[16]; int tn = 0;
+                int is_bar = 0, rep_end = 0, rep_start = 0, dbl = 0, volta = 0;
+                while (tn < 15 && (*p == '|' || *p == ':' || *p == ']' || (*p == '[' && (p[1] == '|' || isdigit((unsigned char)p[1]))))) {
+                    if (*p == '[' && isdigit((unsigned char)p[1])) { p++; break; }
+                    tok[tn++] = *p++;
+                }
+                tok[tn] = 0;
+                {
+                    int first = -1, last = -1, bars = 0;
+                    for (int k = 0; k < tn; k++) if (tok[k] == '|') { if (first < 0) first = k; last = k; bars++; }
+                    is_bar = bars > 0;
+                    dbl = bars >= 2 || strchr(tok, ']') != NULL;
+                    for (int k = 0; k < tn; k++) if (tok[k] == ':') {
+                        if (first < 0) { rep_end = rep_start = 1; }          /* "::" */
+                        else if (k < first) rep_end = 1;
+                        else if (k > last) rep_start = 1;
+                    }
+                }
+                /* a number right after the bar starts an ending: 1, 2 or 1,2 */
+                while (isdigit((unsigned char)*p) || (*p == ',' && isdigit((unsigned char)p[1])) || (*p == '-' && isdigit((unsigned char)p[1]))) {
+                    if (isdigit((unsigned char)*p)) volta |= 1 << (*p - '1');
                     p++;
                 }
-                while (isdigit((unsigned char)*p)) p++;
+                if (!is_bar && (rep_end || rep_start)) is_bar = 1;   /* "::" */
                 if (is_bar && tick > bar_started_at) {
                     if (first_bar) {
                         int ml = score_measure_len(s);
@@ -142,6 +179,10 @@ int abc_read_string(const char *text, Score *s) {
                     nm++;
                     memset(alter_set, 0, sizeof alter_set);
                 }
+                if (rep_end) score_add_mark(s, RM_REPEAT_END, tick, tick, 0);
+                if (rep_start) score_add_mark(s, RM_REPEAT_START, tick, tick, 0);
+                if (open_volta >= 0 && (rep_end || dbl || volta)) { s->marks[open_volta].tick_end = tick; open_volta = -1; }
+                if (volta) { score_add_mark(s, RM_VOLTA, tick, -1, volta); open_volta = s->nmarks - 1; }
                 continue;
             }
             if (c == '(' && isdigit((unsigned char)p[1])) {
@@ -226,6 +267,7 @@ int abc_read_string(const char *text, Score *s) {
         else score_add_measure(s, bar_started_at);
     }
     if (s->key_tonic < 0) s->key_tonic = 0;
+    if (open_volta >= 0) s->marks[open_volta].tick_end = tick;
     score_finish(s);
     (void)nm;
     return s->nnotes > 0 || s->nchords > 0;
@@ -286,12 +328,30 @@ int abc_write(const Score *s, const char *path, const ScChord *chords, const int
     fprintf(f, "K:%s%s\n", pc_name(tonic, s->key_fifths < 0), s->key_minor ? "m" : "");
     int ci = 0, m = 0;
     memset(wr_set, 0, sizeof wr_set);
+    if (s->nmeasures) {
+        int v, j, a, f0 = score_measure_flags(s, 0, &v, &j, &a);
+        if (f0 & MF_REPEAT_START) fputs("|: ", f);
+        if (f0 & MF_SEGNO) fputs("!segno!", f);
+    }
     for (int i = 0; i < s->nnotes; i++) {
         const Note *n = &s->notes[i];
         while (m + 1 < s->nmeasures && s->mstart[m + 1] <= n->start) {
+            /* end of measure m: jump texts, repeat signs, endings */
+            int v0, j0, a0, v1, j1, a1;
+            int f0 = score_measure_flags(s, m, &v0, &j0, &a0);
+            int f1 = score_measure_flags(s, m + 1, &v1, &j1, &a1);
+            if (f0 & MF_TOCODA) fputs("!dacoda!", f);
+            if (f0 & MF_FINE) fputs("!fine!", f);
+            if (f0 & MF_JUMP) fputs(j0 == RM_DC ? (a0 == AL_FINE ? "!D.C.alfine!" : a0 == AL_CODA ? "!D.C.alcoda!" : "!D.C.!")
+                                                : (a0 == AL_FINE ? "!D.S.alfine!" : a0 == AL_CODA ? "!D.S.alcoda!" : "!D.S.!"), f);
             m++;
             memset(wr_set, 0, sizeof wr_set);
-            fputs(m % 4 == 0 ? " |\n" : " | ", f);
+            int re = (f0 & MF_REPEAT_END) != 0, rs = (f1 & MF_REPEAT_START) != 0;
+            fputs(re && rs ? " ::" : re ? " :|" : rs ? " |:" : " |", f);
+            if (f1 & MF_VOLTA_START) { for (int b = 0, first = 1; b < 9; b++) if (v1 & (1 << b)) { fprintf(f, first ? "%d" : ",%d", b + 1); first = 0; } }
+            fputs(m % 4 == 0 ? "\n" : " ", f);
+            if (f1 & MF_SEGNO) fputs("!segno!", f);
+            if (f1 & MF_CODA) fputs("!coda!", f);
         }
         while (ci < nchords && chord_tick[ci] <= n->start) {
             char nm[24]; chord_name(&chords[ci], nm, s->key_fifths < 0);
@@ -305,7 +365,13 @@ int abc_write(const Score *s, const char *path, const ScChord *chords, const int
         if (n->tie_next) fputc('-', f);
         fputc(' ', f);
     }
-    fputs("|]\n", f);
+    if (s->nmeasures) {
+        int v, j, a, fl = score_measure_flags(s, s->nmeasures - 1, &v, &j, &a);
+        if (fl & MF_FINE) fputs("!fine!", f);
+        if (fl & MF_JUMP) fputs(j == RM_DC ? (a == AL_FINE ? "!D.C.alfine!" : a == AL_CODA ? "!D.C.alcoda!" : "!D.C.!")
+                                          : (a == AL_FINE ? "!D.S.alfine!" : a == AL_CODA ? "!D.S.alcoda!" : "!D.S.!"), f);
+        fputs(fl & MF_REPEAT_END ? ":|\n" : "|]\n", f);
+    } else fputs("|]\n", f);
     fclose(f);
     return 1;
 }

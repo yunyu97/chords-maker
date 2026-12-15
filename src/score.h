@@ -72,6 +72,18 @@ typedef struct {
     int *t;            /* ticks */
 } PlayLine;
 
+/* road map: repeats, endings and jumps. Start-type marks (repeat start, volta, segno, coda)
+   sit at the tick where their measure starts; end-type marks (repeat end, To Coda, D.C.,
+   D.S., Fine) at the tick where their measure ends. */
+enum { RM_REPEAT_START, RM_REPEAT_END, RM_VOLTA, RM_SEGNO, RM_CODA, RM_TOCODA, RM_DC, RM_DS, RM_FINE };
+enum { AL_END = 0, AL_FINE = 1, AL_CODA = 2 };
+typedef struct {
+    int kind;
+    int tick;
+    int tick_end;   /* RM_VOLTA: end of the ending */
+    int n;          /* RM_VOLTA: bitmask of passes (1<<0 = "1."); RM_DC/RM_DS: AL_* */
+} RoadMark;
+
 typedef struct {
     char title[128];
     int src;               /* SRC_* */
@@ -89,6 +101,7 @@ typedef struct {
                                                    harmony evidence and optional playback, never the melody */
     int *mstart; int nmeasures, capm;           /* tick where each measure starts */
     PlayLine *plines; int nplines;              /* where the music is on the pages */
+    RoadMark *marks; int nmarks;                /* repeats, endings, D.C./D.S./Coda/Fine */
     int end_tick;
 
     /* page images the score was read from (grey, 8 bit), kept for the GUI */
@@ -103,6 +116,17 @@ void score_free(Score *s);
 Note *score_add_note(Score *s);
 ChordSym *score_add_chord(Score *s);
 Note *score_add_acc(Score *s);
+void score_add_mark(Score *s, int kind, int tick, int tick_end, int n);
+/* the order of playing: segments of written time (start, length), in performance order */
+int  score_play_segments(const Score *s, int *wstart, int *wlen, int max);
+/* the performance as spans of written ticks: written [wa, wb) is heard from performance tick p */
+typedef struct { int wa, wb, p; } PlaySpan;
+int  score_play_spans(const Score *s, PlaySpan **out);          /* malloc'd; returns the count (>= 1) */
+int  play_spans_perf(const PlaySpan *sp, int n, int wtick, int *perf, int max);  /* every time a written tick is heard */
+int  play_spans_written(const PlaySpan *sp, int n, int ptick);  /* the written tick heard at a performance tick */
+enum { MF_REPEAT_START = 1, MF_REPEAT_END = 2, MF_SEGNO = 4, MF_CODA = 8, MF_TOCODA = 16, MF_FINE = 32,
+       MF_VOLTA_START = 64, MF_VOLTA_END = 128, MF_JUMP = 256 };
+int  score_measure_flags(const Score *s, int m, int *volta, int *jump, int *al);
 void score_add_playline(Score *s, int page, float y0, float y1, float d, const float *x, const int *t, int n);
 /* page position of a tick: returns the line index or -1 */
 int  score_playline_at(const Score *s, int tick, float *x);

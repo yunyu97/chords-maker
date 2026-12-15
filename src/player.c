@@ -23,6 +23,7 @@ typedef struct { int active, key; double f, t, rel_t; int released; float vel; }
 typedef struct { int active; float buf[KS_MAX]; int len, pos; float vel, decay, prev; long age; float pan; } StringVoice;
 
 struct Player {
+    PlaySpan *spans; int nspans;   /* the order of playing (repeats, endings, jumps) */
     int rate;
     tsf *sf;
     int preset;
@@ -78,6 +79,7 @@ void player_destroy(Player *p) {
     if (!p) return;
     if (p->sf) tsf_close(p->sf);
     free(p->ev);
+    free(p->spans);
     free(p);
 }
 
@@ -108,6 +110,9 @@ void player_load(Player *p, const Score *s, const Suggestion *sg, const GuitarDB
     memset(p->sv, 0, sizeof p->sv);
     if (p->sf) tsf_reset(p->sf);
     long end = 0;
+    free(p->spans);
+    p->nspans = score_play_spans(s, &p->spans);
+    int pt[256];
     if (play_melody) {
         for (int i = 0; i < s->nnotes; i++) {
             const Note *n = &s->notes[i];
@@ -116,26 +121,30 @@ void player_load(Player *p, const Score *s, const Suggestion *sg, const GuitarDB
             if (tied_in) continue;
             int dur = n->dur;
             for (int j = i; j + 1 < s->nnotes && s->notes[j].tie_next && s->notes[j + 1].npitch && s->notes[j + 1].pitch[0] == n->pitch[0]; j++) dur += s->notes[j + 1].dur;
-            for (int k = 0; k < n->npitch; k++) {
-                PEv on = {tick_to_sample(p, n->start), EV_ON, n->pitch[k], k ? 0.55f : 0.8f, {0}, 0};
-                PEv off = {tick_to_sample(p, n->start + dur) - p->rate / 100, EV_OFF, n->pitch[k], 0, {0}, 0};
-                if (off.t <= on.t) off.t = on.t + 1;
-                add_ev(p, on); add_ev(p, off);
-                if (off.t > end) end = off.t;
-            }
+            int np = play_spans_perf(p->spans, p->nspans, n->start, pt, 256);
+            for (int r = 0; r < np; r++)
+                for (int k = 0; k < n->npitch; k++) {
+                    PEv on = {tick_to_sample(p, pt[r]), EV_ON, n->pitch[k], k ? 0.55f : 0.8f, {0}, 0};
+                    PEv off = {tick_to_sample(p, pt[r] + dur) - p->rate / 100, EV_OFF, n->pitch[k], 0, {0}, 0};
+                    if (off.t <= on.t) off.t = on.t + 1;
+                    add_ev(p, on); add_ev(p, off);
+                    if (off.t > end) end = off.t;
+                }
         }
     }
     if (play_accomp) {
         /* the accompaniment (piano part), softer, with the melody */
         for (int i = 0; i < s->nacc; i++) {
             const Note *n = &s->acc[i];
-            for (int k = 0; k < n->npitch; k++) {
-                PEv on = {tick_to_sample(p, n->start), EV_ON, n->pitch[k], 0.42f, {0}, 0};
-                PEv off = {tick_to_sample(p, n->start + n->dur) - p->rate / 100, EV_OFF, n->pitch[k], 0, {0}, 0};
-                if (off.t <= on.t) off.t = on.t + 1;
-                add_ev(p, on); add_ev(p, off);
-                if (off.t > end) end = off.t;
-            }
+            int np = play_spans_perf(p->spans, p->nspans, n->start, pt, 256);
+            for (int r = 0; r < np; r++)
+                for (int k = 0; k < n->npitch; k++) {
+                    PEv on = {tick_to_sample(p, pt[r]), EV_ON, n->pitch[k], 0.42f, {0}, 0};
+                    PEv off = {tick_to_sample(p, pt[r] + n->dur) - p->rate / 100, EV_OFF, n->pitch[k], 0, {0}, 0};
+                    if (off.t <= on.t) off.t = on.t + 1;
+                    add_ev(p, on); add_ev(p, off);
+                    if (off.t > end) end = off.t;
+                }
         }
     }
     if (play_chords && sg && db) {
@@ -150,12 +159,15 @@ void player_load(Player *p, const Score *s, const Suggestion *sg, const GuitarDB
             if (v) { for (int k = 0; k < v->nmidi; k++) e.voicing[e.nv++] = v->midi[k] + sg->capo; }
             else { int pcs[8], np = chord_pcs(&sl->sounding, pcs); for (int k = 0; k < np && k < 6; k++) e.voicing[e.nv++] = 48 + pcs[k]; }
             for (int t = sl->start; t < sl->start + sl->len; t += beat) {
-                e.t = tick_to_sample(p, t);
-                e.vel = (t == sl->start) ? 0.9f : 0.5f;
-                add_ev(p, e);
+                int np = play_spans_perf(p->spans, p->nspans, t, pt, 256);
+                for (int r = 0; r < np; r++) {
+                    e.t = tick_to_sample(p, pt[r]);
+                    e.vel = (t == sl->start) ? 0.9f : 0.5f;
+                    add_ev(p, e);
+                    long e2 = tick_to_sample(p, pt[r] + beat);
+                    if (e2 > end) end = e2;
+                }
             }
-            long e2 = tick_to_sample(p, sl->start + sl->len);
-            if (e2 > end) end = e2;
         }
     }
     qsort(p->ev, p->nev, sizeof(PEv), ev_cmp);
@@ -284,7 +296,8 @@ double player_time(const Player *p) { return (double)p->pos / p->rate; }
 double player_length(const Player *p) { return (double)p->length / p->rate; }
 int player_tick(const Player *p) {
     double qps = p->tempo * p->tempo_scale / 60.0;
-    return (int)((double)p->pos / p->rate * qps * TPQ);
+    int perf = (int)((double)p->pos / p->rate * qps * TPQ);
+    return p->spans ? play_spans_written(p->spans, p->nspans, perf) : perf;
 }
 
 float *player_render_all(Player *p, int *frames) {

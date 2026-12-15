@@ -26,6 +26,7 @@ typedef struct {
     int dur;             /* ticks, 0 = unknown */
     int is_rest, whole_rest, tie_next, grace;
     int barline;         /* 1: this is a bar line marker, not a note */
+    int repeat;          /* bar line: 1 = repeat starts after it (|:), 2 = repeat ends before it (:|) */
     int final_bar;
     SrcBox box;
 } Ev;

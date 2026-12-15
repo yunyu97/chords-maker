@@ -40,7 +40,7 @@ Installers are on the [Releases](../../releases) page:
 **Window**: click *Open...* or drop a file on the window. Recognised notes are boxed in green and printed chord names in blue. You can then:
 
 * choose *Easy*, *Normal* or *Difficult* to see the chord chart and the diagrams,
-* use *Play* to hear the melody (piano) and the chords (strummed guitar). *Melody* and *Chords* turn each part on or off. On a song with a piano part, *Piano* plays that part along with the melody,
+* use *Play* to hear the melody (piano) and the chords (strummed guitar). *Melody* and *Chords* turn each part on or off. On a song with a piano part, *Piano* plays that part along with the melody. Playback follows the order of playing: repeats, 1st/2nd endings, D.C., D.S., Fine and To Coda/Coda. A bar moves through the line being played,
 * use *Key* to transpose and the `<` `>` buttons to change the tempo,
 * use the notation button (*Auto*, *Staff*, *TAB*, *Jianpu*, *Chords*) to force a reader when auto-detection picks the wrong one,
 * use *Save as...* to export MIDI, MusicXML (opens in MuseScore), ABC or a WAV recording.
@@ -82,6 +82,8 @@ Everything except the build tooling is C11.
    * dots, rests, accidentals and the clef, key signature and bar lines from connected components.
 
    Pitches come from the staff position, the key signature and accidentals that last to the bar line. The metre comes from the note values in each measure.
+
+   The road map is read too: repeat bar lines (`|:` `:|`), ending brackets with their numbers, the segno and coda signs, and the words *D.C.*, *D.S.*, *al Fine*, *al Coda*, *Fine* and *To Coda* (`src/omr.c`, `src/road.c`). The order of playing is then worked out from them. A repeated section plays twice, or as many times as its highest ending number. After a D.C. or D.S. jump, repeats are not taken again and the last ending is played. Playback, MIDI and WAV export follow that order; the command line prints it as `Order:` when it is not simply first to last.
 3. **Glyph OCR** (`src/ocr.c`): it reads chord names, fret numbers and 简谱 digits. Templates are rendered at start-up from bundled open fonts with stb_truetype. Glyphs are matched on a 16×16 ink grid. Chord names are decoded against a chord grammar (root, accidental, suffix, slash bass), which corrects most single-letter confusions.
 4. **TAB** (`src/tab.c`) and **简谱** (`src/jianpu.c`): the digits are read with the same OCR, then mapped to string and fret, or to a scale degree with its octave, underline and dash marks.
 5. **Harmony** (`src/theory.c`):
@@ -145,7 +147,7 @@ than in notes because a missed or extra note shifts the measures that follow.
 
 What these numbers mean, and the known limits:
 
-* The engraved test pages are clean. Real scans of old prints, handwriting, several voices on one staff, lyrics touching notes, tuplets and repeats (not expanded) are beyond this version.
+* The engraved test pages are clean. Real scans of old prints, handwriting, several voices on one staff, lyrics touching notes and tuplets are beyond this version. Repeat signs, endings and jumps are read on staff notation (not yet in TAB alone, 简谱 or chord sheets).
 * TAB without rhythm marks gives pitches only. Durations are then estimated from the spacing.
 * The chord measure compares with one reference arrangement. Another valid choice (for example *Em* instead of *C* under a melody note E) counts as a miss.
 * The easy level may move the song with a capo and replace a chord by an open relative (F → Fmaj7, Bm → Bm7).

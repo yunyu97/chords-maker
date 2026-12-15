@@ -10,6 +10,10 @@ typedef struct {
 } OcrWord;
 
 int ocr_init(void);
+
+/* road-map words ("D.S. al Coda", "D.C. al Fine", "Fine", "To Coda") */
+typedef struct { int kind; int al; int x0, y0, x1, y1; } RoadText;
+int ocr_road_texts(const Bin *b, const Comp *c, int nc, const int *labels, int x0, int y0, int x1, int y1, int maxh, RoadText *out, int max);
 /* digit 0-9 for the glyph made of the given components (ids may be NULL to take all ink in the box) */
 int ocr_best_digit(const Bin *b, const int *labels, int x0, int y0, int x1, int y1, const int *ids, int nid, float *dist);
 int ocr_classify_bitmap(const unsigned char *bm, int w, int h, const int *cps, int ncp, float *dist);
