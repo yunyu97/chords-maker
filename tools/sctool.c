@@ -72,18 +72,28 @@ static const ScChord *sug_at(const Suggestion *g, int t) {
     return NULL;
 }
 
-/* per-beat majmin agreement between suggestion (on score b) and the reference chords of truth a */
+/* per-beat majmin agreement between the suggestion (made on score b) and the reference
+ * chords of the truth. Beats are matched measure by measure (same measure number, same
+ * position inside the measure), so a reader that gets the metre of a chord sheet wrong
+ * is not punished twice. */
+static int has_pickup(const Score *s) { return s->pickup > 0 || (s->nmeasures > 1 && s->mstart[1] - s->mstart[0] < score_measure_len(s) * 9 / 10); }
 static double chord_acc(const Score *truth, const Score *b, const Suggestion *g) {
     int beat = TPQ * 4 / truth->ts_den;
     int tot = 0, ok = 0;
-    /* compare beat k of the truth with beat k of b, aligned at the first full measure */
-    int off_a = truth->pickup, off_b = b->pickup;
-    for (int t = off_a; t < truth->end_tick; t += beat) {
-        const ScChord *r = ref_at(truth, t);
-        if (!r || r->root < 0) continue;
-        tot++;
-        const ScChord *c = sug_at(g, t - off_a + off_b);
-        if (c && chord_majmin_equal(r, c)) ok++;
+    int shift = has_pickup(truth) - has_pickup(b);   /* measure index offset */
+    for (int m = 0; m < truth->nmeasures; m++) {
+        int a0 = truth->mstart[m], a1 = m + 1 < truth->nmeasures ? truth->mstart[m + 1] : truth->end_tick;
+        int mb = m - shift;
+        for (int t = a0; t < a1; t += beat) {
+            const ScChord *r = ref_at(truth, t);
+            if (!r || r->root < 0) continue;
+            tot++;
+            if (mb < 0 || mb >= b->nmeasures) continue;
+            int b0 = b->mstart[mb], b1 = mb + 1 < b->nmeasures ? b->mstart[mb + 1] : (b->end_tick > b0 ? b->end_tick : b0 + score_measure_len(b));
+            int tb = b0 + (int)((double)(t - a0) / (a1 - a0) * (b1 - b0));
+            const ScChord *c = sug_at(g, tb);
+            if (c && chord_majmin_equal(r, c)) ok++;
+        }
     }
     return tot ? (double)ok / tot : 0;
 }
