@@ -635,6 +635,12 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
                 if (best_x >= 0 && x - best_x > 1.5 * d) {
                     int have = 0;
                     for (int i = 0; i < nhd; i++) if (fabs(heads[i].cx - best_x) < 0.9 * d && fabs(heads[i].cy - cy) < 0.6 * d) have = 1;
+                    /* a full-height bar line touching the "ring": a head beside a bar, not a whole note */
+                    for (int xx = (int)(best_x - 1.2 * best_a); !have && xx <= (int)(best_x + 1.2 * best_a); xx++) {
+                        int t2, b2;
+                        if (xx < 0 || xx >= orig->w) continue;
+                        if (vrun_len(orig, xx, (int)st->y[2], &t2, &b2) > 0 && t2 <= st->y[0] + 0.3 * d && b2 >= st->y[4] - 0.3 * d) have = 1;
+                    }
                     if (!have) {
                         if (nhd == caph) { caph = caph ? caph * 2 : 64; heads = realloc(heads, caph * sizeof(Head)); }
                         Head *hd = &heads[nhd++];
