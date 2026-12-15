@@ -37,9 +37,12 @@ jobs:
                  -shortest -movflags +faststart chords-maker-demo.mp4
           ffprobe -v error -show_entries format=duration,size -of default=nw=1 chords-maker-demo.mp4
           ffmpeg -loglevel error -y -ss 9 -i chords-maker-demo.mp4 -frames:v 1 chords-maker-demo-poster.png
+          # one still every 6 s, for checking the tour at a glance
+          ffmpeg -loglevel error -y -ss 3 -i chords-maker-demo.mp4 -vf "fps=1/6,scale=480:-1,tile=2x5" -frames:v 1 demo-contact-sheet.png
       - uses: actions/upload-artifact@v4
         with:
           name: demo
           path: |
             chords-maker-demo.mp4
             chords-maker-demo-poster.png
+            demo-contact-sheet.png
