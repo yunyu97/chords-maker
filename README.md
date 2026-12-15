@@ -110,7 +110,34 @@ Each tune is engraved with LilyPond as staff, staff with chord names, staff with
 
 "Notes" counts a note as right only when both its pitch and its duration are right, after aligning the read sequence with the truth. For TAB alone it counts pitch only, because plain TAB has no rhythm. For chord sheets it counts chord names read. "Chords" is the share of beats where the suggested chord has the same root and third as the reference chords of a common arrangement (the MIREX *majmin* measure). It is computed on the true melody, without printed chord names.
 
-RESULTS_TABLE
+Results of the CI run on the 14 tunes (averages; [full per-song table](../../actions) in each run's summary):
+
+| Input (14 tunes each) | Notes right (pitch + duration) | Pitch right | Key signature | Printed chord names read |
+|---|---:|---:|:-:|---:|
+| Staff, clean PNG | 92% | 94% | 14/14 | — |
+| Staff, PDF | 93% | 95% | 14/14 | — |
+| Staff, simulated phone/scanner capture | 92% | 93% | 14/14 | — |
+| Staff with chord names above | 93% | 95% | 14/14 | 165/167 |
+| Staff + guitar TAB | 92% | 94% | 14/14 | — |
+| Guitar TAB alone (no rhythm marks) | 46%* | 97% | — | — |
+| 简谱, template font (DejaVu Sans) | 93% | 99% | 14/14 (`1=` key) | — |
+| 简谱, other font (FreeSans) | 93% | 98% | 14/14 | — |
+| 简谱, simulated capture | 59% | 68% | 12/14 | — |
+| Chord sheet (names over lyrics) | — | — | — | 167/167 |
+
+\* TAB alone has no note values; durations are guessed from spacing.
+
+Chord suggestions, share of beats that agree with the reference chords (same root and third):
+
+| Melody given to the chord engine | Easy | Normal | Difficult |
+|---|---:|---:|---:|
+| the true melody (engine alone) | 75% | 78% | 75% |
+| melody read from a clean staff image | 64% | 67% | 64% |
+| staff image with chord names printed above | 88% | 89% | 89% |
+| chord sheet | 72% | 71% | 71% |
+
+Every *easy* suggestion in every test used an open shape (100%). Reading errors cost more in chords
+than in notes because a missed or extra note shifts the measures that follow.
 
 What these numbers mean, and the known limits:
 
