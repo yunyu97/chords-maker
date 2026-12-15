@@ -67,7 +67,7 @@ static App app;
 /* ---- demo recording (--record SCRIPT OUTDIR): a scripted tour on a virtual 30 fps clock;
    every frame is written as raw RGBA to OUTDIR/frames.rgba and the sound to OUTDIR/audio.wav */
 #define REC_FPS 30
-typedef struct { double t; char act[16]; char arg[200]; } DemoStep;
+typedef struct { double t; char act[16]; char arg[600]; } DemoStep;
 static DemoStep g_steps[128]; static int g_nsteps, g_step;
 static FILE *g_rec; static float *g_wav; static long g_wav_n, g_wav_cap;
 static double g_vt;                 /* virtual time, seconds */
@@ -92,7 +92,7 @@ static double g_mt0 = -1, g_mdur;
 static char g_click_target[32], g_fire[32];   /* g_fire: the button clicked this frame */
 static double g_ripple_t = -10; static Vector2 g_ripple_at;
 static char g_hl[32]; static double g_hl_until;
-static char g_card[400]; static double g_card_t0 = -10, g_card_t1 = 1e9;
+static char g_card[600]; static double g_card_t0 = -10, g_card_t1 = 1e9;
 static char g_demo_file[300];
 static Texture2D g_png; static int g_have_png; static double g_png_until;
 static double g_save_secs = 4;
@@ -505,7 +505,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--rescan")) rescan_arg = 1;
         else if (!strcmp(argv[i], "--record") && i + 2 < argc) {
             FILE *sf = fopen(argv[i + 1], "r");
-            char line[256];
+            char line[700];
             while (sf && fgets(line, sizeof line, sf) && g_nsteps < 128) {
                 DemoStep *d = &g_steps[g_nsteps];
                 if (line[0] == '#' || line[0] == '\n') continue;
@@ -770,7 +770,7 @@ int main(int argc, char **argv) {
                 float a = (float)fminf(1.0, (g_vt - g_card_t0) / 0.35);
                 if (g_vt > g_card_t1) a = (float)fmax(0.0, 1.0 - (g_vt - g_card_t1) / 0.35);
                 DrawRectangle(0, 0, W, H, Fade(BG, a));
-                char buf[400]; snprintf(buf, sizeof buf, "%s", g_card);
+                char buf[600]; snprintf(buf, sizeof buf, "%s", g_card);
                 char *parts[12]; int np = 0;
                 for (char *p = strtok(buf, "|"); p && np < 12; p = strtok(NULL, "|")) parts[np++] = p;
                 float y = H * 0.18f;
@@ -779,9 +779,9 @@ int main(int argc, char **argv) {
                     DrawTextureEx(app.logo, (Vector2){(W - app.logo.width * sc) / 2, y}, 0, sc, Fade(WHITE, a));
                     y += lh + 26;
                 }
-                if (np > 0) { float fs = 54, tw = text_w(parts[0], fs); text(parts[0], (W - tw) / 2, y, fs, Fade(ACCENT, a)); y += fs + 22; }
+                if (np > 0) { float fs = 62, tw = text_w(parts[0], fs); text(parts[0], (W - tw) / 2, y, fs, Fade(ACCENT, a)); y += fs + 22; }
                 for (int i = 1; i < np; i++) {
-                    float fs = 28, tw = text_w(parts[i], fs);
+                    float fs = 31, tw = text_w(parts[i], fs);
                     int bullet = parts[i][0] == '*';
                     const char *t = bullet ? parts[i] + 1 : parts[i];
                     tw = text_w(t, fs);
