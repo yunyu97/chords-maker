@@ -96,6 +96,27 @@ int find_staves(const Bin *b, Staff *st, int max) {
         /* median extents */
         for (int a = 0; a < nlines; a++) for (int c = a + 1; c < nlines; c++) { if (xs0[c] < xs0[a]) { int t = xs0[a]; xs0[a] = xs0[c]; xs0[c] = t; } if (xs1[c] < xs1[a]) { int t = xs1[a]; xs1[a] = xs1[c]; xs1[c] = t; } }
         s->x0 = xs0[nlines / 2]; s->x1 = xs1[nlines / 2];
+        /* staff lines run on unbroken for a long way; the fret lines of a row of chord
+           diagrams line up too, but each is only a few staff spaces long */
+        {
+            int longest[6];
+            for (int k = 0; k < nlines; k++) {
+                int y = (int)lround(s->y[k]), best = 0, run = 0, gap = 0;
+                for (int x = s->x0; x <= s->x1; x++) {
+                    int v = 0; for (int dy = -1; dy <= 1; dy++) if (y + dy >= 0 && y + dy < h && BIN(b, x, y + dy)) v = 1;
+                    if (v) { run += 1 + gap; gap = 0; if (run > best) best = run; }
+                    else if (++gap > 2) { run = 0; gap = 0; }
+                }
+                longest[k] = best;
+            }
+            for (int a = 0; a < nlines; a++) for (int c = a + 1; c < nlines; c++) if (longest[c] < longest[a]) { int t = longest[a]; longest[a] = longest[c]; longest[c] = t; }
+            if (longest[nlines / 2] < 12 * s->d) {
+                if (getenv("SC_DEBUG")) fprintf(stderr, "not a staff at y=%.0f: lines only %d px long (d=%.1f), chord diagrams?\n", s->y[0], longest[nlines / 2], s->d);
+                for (int k = 0; k < nlines; k++) used[chain[k]] = 0;
+                ns--;
+                continue;
+            }
+        }
     }
     free(used); free(L);
     /* vertical bands: halfway to the neighbours */

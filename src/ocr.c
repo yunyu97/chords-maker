@@ -490,7 +490,7 @@ int ocr_chord_symbols(const Bin *nb, const Comp *c, int nc, const int *labels, c
     double d = st->d;
     /* chord names (often with fretboard diagrams under them) can sit high above the melody
        staff; look up to just below the previous system */
-    int y0 = (int)(st->y[0] - 12.0 * d), y1 = (int)(st->y[0] - 0.4 * d);
+    int y0 = (int)(st->y[0] - 16.0 * d), y1 = (int)(st->y[0] - 0.4 * d);   /* names over tall diagrams sit high */
     if (y0 < y_limit) y0 = y_limit;
     if (y0 < 0) y0 = 0;
     /* chord diagrams: square-ish grids with several full-height strings and full-width frets */
@@ -499,7 +499,7 @@ int ocr_chord_symbols(const Bin *nb, const Comp *c, int nc, const int *labels, c
         const Comp *q = &c[k];
         int w = q->x1 - q->x0 + 1, h = q->y1 - q->y0 + 1;
         if (q->y0 < y0 || q->y1 > y1 + 2 * d || q->x0 < st->x0 - d || q->x1 > st->x1 + 2 * d) continue;
-        if (w < 1.4 * d || w > 5 * d || h < 1.4 * d || h > 5 * d) continue;
+        if (w < 1.4 * d || w > 7 * d || h < 1.4 * d || h > 7 * d) continue;
         int vcols = 0, hrows = 0;
         for (int x = q->x0; x <= q->x1; x++) {
             int n2 = 0; for (int y = q->y0; y <= q->y1; y++) n2 += BIN(nb, x, y) && labels[(size_t)y * nb->w + x] == q->id;
@@ -533,6 +533,12 @@ int ocr_chord_symbols(const Bin *nb, const Comp *c, int nc, const int *labels, c
                     g[i].y1 = zone - 1;
                     int bx0 = 1 << 30, bx1 = -1, by0 = 1 << 30, by1 = -1, keep[4], nk = 0;
                     for (int q = 0; q < g[i].nid; q++) {
+                        /* a piece that starts just above the marks is a mark itself */
+                        int top = 1 << 30;
+                        for (int y = g[i].y0; y <= g[i].y1 && top == 1 << 30; y++)
+                            for (int x = g[i].x0; x <= g[i].x1; x++)
+                                if (BIN(nb, x, y) && labels[(size_t)y * nb->w + x] == g[i].ids[q]) { top = y; break; }
+                        if (top >= zone - 0.45 * d) continue;
                         int any = 0;
                         for (int y = g[i].y0; y <= g[i].y1; y++)
                             for (int x = g[i].x0; x <= g[i].x1; x++)
@@ -551,6 +557,7 @@ int ocr_chord_symbols(const Bin *nb, const Comp *c, int nc, const int *labels, c
         n = m;
     }
     /* keep the lowest text line above the staff: chord names sit right above it, a title further up */
+    if (getenv("SC_DEBUG") && atoi(getenv("SC_DEBUG")) > 2) for (int i = 0; i < n; i++) fprintf(stderr, "   chord glyph %d,%d %dx%d\n", g[i].x0, g[i].y0, g[i].x1 - g[i].x0 + 1, g[i].y1 - g[i].y0 + 1);
     int nw = words_to_chords(nb, labels, g, n, out, max, CHORD_MAXCOST);
     free(g);
     g_ndiag = 0;

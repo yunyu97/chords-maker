@@ -134,6 +134,7 @@ Results of the CI run on the 17 tunes (averages; [full per-song table](../../act
 | Staff, simulated phone/scanner capture | 96% | 96% | 17/17 | — |
 | the same, after *Rescan* | 96% | 97% | 17/17 | — |
 | Staff with chord names above | 94% | 95% | 17/17 | 187/196 |
+| Staff with chord names and guitar chord diagrams above | 94% | — | 17/17 | 194/196 |
 | Voice staff over a piano part (melody from the voice only) | 83% | 92% | 15/17 | — |
 | Staff + guitar TAB | 97% | 98% | 17/17 | — |
 | Guitar TAB alone (no rhythm marks) | 48%* | 97% | — | — |
