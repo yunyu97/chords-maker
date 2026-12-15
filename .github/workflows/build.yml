@@ -153,6 +153,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --title "Chords Maker $GITHUB_REF_NAME" --notes-file artifacts/linux/build/test-out/results.md \
+          notes=packaging/release-notes/$GITHUB_REF_NAME.md
+          { if [ -f "$notes" ]; then cat "$notes"; fi; cat artifacts/linux/build/test-out/results.md; } > notes.md
+          gh release create "$GITHUB_REF_NAME" --title "Chords Maker $GITHUB_REF_NAME" --notes-file notes.md \
             artifacts/windows/ChordsMaker-windows-setup.exe artifacts/windows/ChordsMaker-windows-portable.zip \
             artifacts/linux/ChordsMaker-linux-x86_64.tar.gz artifacts/macos/ChordsMaker-macos.zip
