@@ -98,7 +98,7 @@ for every library and data file and its licence.
 
 ## Accuracy
 
-Every build runs the test corpus in CI (`tests/run_tests.sh`). The corpus has 14 tunes: public-domain
+Every build runs the test corpus in CI (`tests/run_tests.sh`). The corpus has 17 tunes: public-domain
 songs (*Happy Birthday*, *Amazing Grace*, *Oh! Susanna*, *When the Saints*, *Greensleeves*, *Auld Lang
 Syne*, *Jingle Bells*, *Ode to Joy*, *Twinkle Twinkle*) and five short pop-style studies written for this
 project on common pop progressions:
@@ -109,26 +109,28 @@ project on common pop progressions:
 * i–VI–III–VII
 * a 12-bar blues with seventh chords
 
+Three more short tunes test the order of playing: *Ode to Joy* with a repeat and 1st/2nd endings, *When the Saints* with *Fine* and *D.C. al Fine*, and a study with a segno, *To Coda*, *D.S. al Coda* and a coda.
+
 The keys are C, G, D, A, E, F, B♭, E♭, A minor and F♯ minor, in 3/4, 4/4 and 6/8.
 Each tune is engraved with LilyPond as staff, staff with chord names, voice over a piano part, staff with TAB and TAB alone. It is also drawn as 简谱 in two fonts and as a chord sheet. Simulated phone or scanner captures add rotation, blur, noise and uneven light.
 
 "Notes" counts a note as right only when both its pitch and its duration are right, after aligning the read sequence with the truth. For TAB alone it counts pitch only, because plain TAB has no rhythm. For chord sheets it counts chord names read. "Chords" is the share of beats where the suggested chord has the same root and third as the reference chords of a common arrangement (the MIREX *majmin* measure). It is computed on the true melody, without printed chord names.
 
-Results of the CI run on the 14 tunes (averages; [full per-song table](../../actions) in each run's summary):
+Results of the CI run on the 17 tunes (averages; [full per-song table](../../actions) in each run's summary):
 
-| Input (14 tunes each) | Notes right (pitch + duration) | Pitch right | Key signature | Printed chord names read |
+| Input (17 tunes each) | Notes right (pitch + duration) | Pitch right | Key signature | Printed chord names read |
 |---|---:|---:|:-:|---:|
-| Staff, clean PNG | 95% | 95% | 14/14 | — |
-| Staff, PDF | 95% | 97% | 14/14 | — |
-| Staff, simulated phone/scanner capture | 95% | 96% | 14/14 | — |
-| Staff with chord names above | 95% | 96% | 14/14 | 164/167 |
-| Voice staff over a piano part (melody from the voice only) | 83% | 91% | 12/14 | — |
-| Staff + guitar TAB | 96% | 98% | 14/14 | — |
-| Guitar TAB alone (no rhythm marks) | 46%* | 97% | — | — |
-| 简谱, template font (DejaVu Sans) | 93% | 99% | 14/14 (`1=` key) | — |
-| 简谱, other font (FreeSans) | 93% | 98% | 14/14 | — |
-| 简谱, simulated capture | 59% | 68% | 12/14 | — |
-| Chord sheet (names over lyrics) | — | — | — | 167/167 |
+| Staff, clean PNG | 95% | 96% | 17/17 | — |
+| Staff, PDF | 96% | 98% | 17/17 | — |
+| Staff, simulated phone/scanner capture | 96% | 96% | 17/17 | — |
+| Staff with chord names above | 94% | 95% | 17/17 | 187/196 |
+| Voice staff over a piano part (melody from the voice only) | 83% | 92% | 15/17 | — |
+| Staff + guitar TAB | 97% | 98% | 17/17 | — |
+| Guitar TAB alone (no rhythm marks) | 48%* | 97% | — | — |
+| 简谱, template font (DejaVu Sans) | 94% | 99% | 17/17 (`1=` key) | — |
+| 简谱, other font (FreeSans) | 94% | 98% | 17/17 | — |
+| 简谱, simulated capture | 54% | 61% | 16/17 | — |
+| Chord sheet (names over lyrics) | — | — | — | 196/196 |
 
 \* TAB alone has no note values; durations are guessed from spacing.
 
@@ -136,11 +138,13 @@ Chord suggestions, share of beats that agree with the reference chords (same roo
 
 | Music given to the chord engine | Easy | Normal | Difficult |
 |---|---:|---:|---:|
-| the true melody (engine alone) | 75% | 78% | 75% |
-| melody read from a clean staff image | 65% | 69% | 65% |
-| voice read from a song page, with its piano part as harmony | 78% | 81% | 80% |
-| staff image with chord names printed above | 88% | 89% | 89% |
-| chord sheet | 72% | 71% | 71% |
+| the true melody (engine alone) | 75% | 75% | 74% |
+| melody read from a clean staff image | 66% | 67% | 65% |
+| voice read from a song page, with its piano part as harmony | 81% | 82% | 82% |
+| staff image with chord names printed above | 87% | 88% | 88% |
+| chord sheet | 77% | 76% | 76% |
+
+Order of playing (repeats, endings, jumps) on the three road-map tunes: right on every clean staff image and PDF (6/6, a CI gate). On the other staff inputs it was right 6 times out of 9: the simulated captures of two tunes and one page with chord names lost a mark.
 
 Every *easy* suggestion in every test used an open shape (100%). Reading errors cost more in chords
 than in notes because a missed or extra note shifts the measures that follow.
