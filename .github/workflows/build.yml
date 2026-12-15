@@ -109,7 +109,7 @@ jobs:
             ChordsMaker-windows-portable.zip
 
   macos:
-    runs-on: macos-latest
+    runs-on: macos-15   # macos-latest (macOS 26) jobs sat in the queue until cancelled
     steps:
       - uses: actions/checkout@v4
       - name: Tools
