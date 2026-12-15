@@ -26,6 +26,9 @@ for f in t.mid t.musicxml t.abc; do test -s "$OUT/$f" || fail "missing $f"; done
 size=$(wc -c < "$OUT/t.wav"); [ "$size" -gt 1000000 ] || fail "wav too small"
 # the exported ABC reads back to the same number of notes
 "$CLI" "$OUT/t.abc" | grep -q "42 notes" || fail "ABC round trip"
+# strumming: the folk pattern in 4/4 has up strokes, and they are played
+"$CLI" --strum folk tests/songs/twinkle.abc | grep -q "strum: D  -  D  U  -  U  D  U" || fail "folk strum pattern"
+SC_DEBUG=1 "$CLI" --level easy --with-chords --strum folk --wav "$OUT/s.wav" tests/songs/twinkle.abc 2>&1 >/dev/null | grep -q "36 down strokes, 36 up strokes" || fail "folk strum not played"
 # difficulty rules: easy uses open shapes only
 "$CLI" --level easy --diagrams examples/four-chords-chord-sheet.png | grep -q "(barre)" && fail "easy level used a barre chord"
 echo "selftest OK"

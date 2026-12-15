@@ -2,6 +2,7 @@
 #define TSF_IMPLEMENTATION
 #include "tsf.h"
 #include "player.h"
+#include "strum.h"
 #include "util.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,7 +14,7 @@
 #endif
 
 enum { EV_OFF, EV_ON, EV_STRUM };
-typedef struct { long t; int type; int key; float vel; int voicing[6]; int nv; } PEv;
+typedef struct { long t; int type; int key; float vel; int voicing[6]; int nv; int up; } PEv;
 
 #define NPIANO 48
 #define NSTRING 24
@@ -23,6 +24,7 @@ typedef struct { int active, key; double f, t, rel_t; int released; float vel; }
 typedef struct { int active; float buf[KS_MAX]; int len, pos; float vel, decay, prev; long age; float pan; } StringVoice;
 
 struct Player {
+    int strum_kind;                /* STRUM_*: how the chords are strummed */
     PlaySpan *spans; int nspans;   /* the order of playing (repeats, endings, jumps) */
     int rate;
     tsf *sf;
@@ -101,6 +103,9 @@ static long tick_to_sample(const Player *p, long tick) {
     return (long)((double)tick / TPQ / qps * p->rate);
 }
 
+void player_set_strum(Player *p, int kind) { p->strum_kind = kind; }
+int  player_strum(const Player *p) { return p->strum_kind; }
+
 void player_load(Player *p, const Score *s, const Suggestion *sg, const GuitarDB *db,
                  int play_melody, int play_chords, int play_accomp, double tempo_scale) {
     p->nev = 0; p->pos = 0; p->next = 0;
@@ -147,30 +152,51 @@ void player_load(Player *p, const Score *s, const Suggestion *sg, const GuitarDB
                 }
         }
     }
-    if (play_chords && sg && db) {
-        int den = s->ts_den ? s->ts_den : 4;
-        int beat = TPQ * 4 / den;
-        if (den == 8 && s->ts_num % 3 == 0) beat = TPQ * 3 / 2;
-        for (int i = 0; i < sg->nslots; i++) {
-            const ChordSlot *sl = &sg->slots[i];
-            if (sl->sounding.root < 0) continue;
-            const Voicing *v = guitar_voicing(db, sl->shape.root, sl->shape.quality, sl->voicing);
-            PEv e = {0}; e.type = EV_STRUM;
-            if (v) { for (int k = 0; k < v->nmidi; k++) e.voicing[e.nv++] = v->midi[k] + sg->capo; }
-            else { int pcs[8], np = chord_pcs(&sl->sounding, pcs); for (int k = 0; k < np && k < 6; k++) e.voicing[e.nv++] = 48 + pcs[k]; }
-            for (int t = sl->start; t < sl->start + sl->len; t += beat) {
+    if (play_chords && sg && db && sg->nslots > 0) {
+        /* the strum pattern, measure by measure; each stroke plays the chord in effect there */
+        StrumPattern pat;
+        strum_pattern(s, p->strum_kind, &pat);
+        int ml = score_measure_len(s);
+        int si = 0;
+        int nm = s->nmeasures > 0 ? s->nmeasures : 0;
+        int last_end = sg->slots[sg->nslots - 1].start + sg->slots[sg->nslots - 1].len;
+        if (nm == 0) {   /* no measures (a bare chord list): measures of ml from 0 */
+            for (int t = 0; t < last_end; t += ml) nm++;
+        }
+        for (int m = 0; m < nm; m++) {
+            int ms = s->nmeasures ? s->mstart[m] : m * ml;
+            int me = s->nmeasures ? (m + 1 < s->nmeasures ? s->mstart[m + 1] : (s->end_tick > ms ? s->end_tick : ms + ml)) : ms + ml;
+            int len = me - ms, shift = len < ml ? ml - len : 0;   /* a pickup: the pattern's last part */
+            for (int k = 0; k < pat.nstroke; k++) {
+                int t = ms + pat.st[k].at - shift;
+                if (t < ms || t >= me) continue;
+                while (si > 0 && sg->slots[si].start > t) si--;
+                while (si + 1 < sg->nslots && sg->slots[si + 1].start <= t) si++;
+                const ChordSlot *sl = &sg->slots[si];
+                if (t < sl->start || t >= sl->start + sl->len || sl->sounding.root < 0) continue;
+                const Voicing *v = guitar_voicing(db, sl->shape.root, sl->shape.quality, sl->voicing);
+                PEv e = {0}; e.type = EV_STRUM; e.up = pat.st[k].up;
+                if (v) { for (int q = 0; q < v->nmidi; q++) e.voicing[e.nv++] = v->midi[q] + sg->capo; }
+                else { int pcs[8], npc = chord_pcs(&sl->sounding, pcs); for (int q = 0; q < npc && q < 6; q++) e.voicing[e.nv++] = 48 + pcs[q]; }
+                float vel = pat.st[k].vel;
+                if (t == sl->start && vel < 0.8f) vel = 0.8f;   /* a new chord comes in strongly */
                 int np = play_spans_perf(p->spans, p->nspans, t, pt, 256);
                 for (int r = 0; r < np; r++) {
                     e.t = tick_to_sample(p, pt[r]);
-                    e.vel = (t == sl->start) ? 0.9f : 0.5f;
+                    e.vel = vel;
                     add_ev(p, e);
-                    long e2 = tick_to_sample(p, pt[r] + beat);
+                    long e2 = tick_to_sample(p, pt[r] + TPQ);
                     if (e2 > end) end = e2;
                 }
             }
         }
     }
     qsort(p->ev, p->nev, sizeof(PEv), ev_cmp);
+    if (getenv("SC_DEBUG")) {
+        int nd = 0, nu = 0;
+        for (int i = 0; i < p->nev; i++) if (p->ev[i].type == EV_STRUM) { if (p->ev[i].up) nu++; else nd++; }
+        fprintf(stderr, "player: %d down strokes, %d up strokes (strum %d)\n", nd, nu, p->strum_kind);
+    }
     p->length = end + p->rate * 2;
 }
 
@@ -211,7 +237,10 @@ static void strum(Player *p, const PEv *e) {
         s->vel = e->vel * 0.45f;
         s->decay = 0.996f;
         s->prev = 0;
-        s->age = -(long)(k * p->rate * 0.012);   /* negative age = waiting for its strum delay */
+        /* negative age = waiting for its strum delay: a down stroke reaches the low strings
+           first, an up stroke (quicker, lighter) the high strings */
+        int order = e->up ? (e->nv - 1 - k) : k;
+        s->age = -(long)(order * p->rate * (e->up ? 0.008 : 0.012));
         s->pan = 0.3f + 0.08f * k;
         s->active = 1;
     }

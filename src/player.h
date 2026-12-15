@@ -22,6 +22,10 @@ double  player_time(const Player *p);
 double  player_length(const Player *p);
 int     player_tick(const Player *p);                          /* score tick being played */
 
+/* how the chords are strummed: STRUM_* (strum.h); takes effect at the next player_load */
+void    player_set_strum(Player *p, int kind);
+int     player_strum(const Player *p);
+
 /* render everything into a newly allocated stereo buffer */
 float  *player_render_all(Player *p, int *frames);
 

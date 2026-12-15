@@ -16,6 +16,7 @@
 #include "report.h"
 #include "util.h"
 #include "sheet.h"
+#include "strum.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,6 +51,8 @@ typedef struct {
     double tempo_scale;
     Texture2D pages[16]; int npages;
     int sheet_chords;   /* the suggested chords written on the page view */
+    int strum_kind;     /* STRUM_*: how the guitar strums (shown in the side panel) */
+    const char *hint; Vector2 hint_at;   /* a tooltip to draw on top this frame */
     float scroll;
     char path[1024];
     char status[512];
@@ -160,6 +163,7 @@ static void poll_loading(void) {
 
 static void start_playback(void) {
     if (!app.loaded || !app.audio_ok) return;
+    player_set_strum(app.pl, app.strum_kind);
     player_load(app.pl, &app.s, &app.sg[app.level], &app.db, app.play_melody, app.play_chords, app.play_piano, app.tempo_scale);
     player_seek(app.pl, 0);
     app.playing = 1;
@@ -301,6 +305,52 @@ static void draw_side(Rectangle area) {
     if (g->capo) { snprintf(line, sizeof line, "Capo on fret %d (shapes shown; sounding chord in brackets)", g->capo); text(line, x, y, 17, ACCENT); }
     else text(app.level == LEVEL_EASY ? "Open chords only" : app.level == LEVEL_NORMAL ? "Barre chords allowed" : "Best-matching chords", x, y, 17, ACCENT);
     y += 26;
+    {
+        /* how the guitar strums: the pattern of one measure, the stroke being played lit */
+        StrumPattern pat;
+        strum_pattern(&app.s, app.strum_kind, &pat);
+        text("Strum", x, y + 14, 17, INK);
+        char bl[48]; snprintf(bl, sizeof bl, "%s", pat.name);
+        if (button(bl, x + 54, y + 6, 96, 32, 0)) {
+            app.strum_kind = (app.strum_kind + 1) % STRUM_COUNT;
+            if (app.playing) { double t = player_time(app.pl); start_playback(); player_seek(app.pl, t); }
+        }
+        if (CheckCollisionPointRec(GetMousePosition(), (Rectangle){x + 54, y + 6, 96, 32}))
+            { app.hint = "How the chords are strummed (click to change):\nBeats: a down stroke on every beat\nFolk: D - D U - U D U (in 4/4)\nEighths: down on the beat, up on the \"and\""; app.hint_at = GetMousePosition(); }
+        /* which slot is sounding */
+        int cur = -1;
+        int pt = app.playing ? player_tick(app.pl) : app.show_tick;
+        if (pt >= 0 && app.s.nmeasures > 0 && app.play_chords) {
+            int m = 0; while (m + 1 < app.s.nmeasures && app.s.mstart[m + 1] <= pt) m++;
+            int ms = app.s.mstart[m], me = m + 1 < app.s.nmeasures ? app.s.mstart[m + 1] : app.s.end_tick;
+            int ml = score_measure_len(&app.s), shift = me - ms < ml ? ml - (me - ms) : 0;
+            int off = pt - ms + shift;
+            if (off >= 0 && pat.slot > 0) cur = off / pat.slot;
+            if (cur >= pat.nslots) cur = -1;
+        }
+        float gx = x + 160, cw2 = (area.x + area.width - 14 - gx) / (pat.nslots > 0 ? pat.nslots : 1);
+        if (cw2 > 34) cw2 = 34;
+        for (int i = 0; i < pat.nslots; i++) {
+            float cx = gx + i * cw2;
+            Rectangle cell = {cx + 1, y + 2, cw2 - 2, 40};
+            if (i == cur) DrawRectangleRec(cell, Fade(HILITE, 0.6f));
+            else DrawRectangleRec(cell, (Color){255, 251, 238, 255});
+            float tw = text_w(pat.count[i], 14);
+            text(pat.count[i], cx + (cw2 - tw) / 2, y + 3, 14, Fade(INK, 0.7f));
+            float ax = cx + cw2 / 2, top = y + 20, bot = y + 38;
+            if (pat.grid[i] == 'D' || pat.grid[i] == 'U') {
+                int beat_start = i == 0;
+                Color col = beat_start ? ACCENT : INK;
+                float th = pat.grid[i] == 'D' ? 2.5f : 1.8f;
+                DrawLineEx((Vector2){ax, top}, (Vector2){ax, bot}, th, col);
+                if (pat.grid[i] == 'D') DrawTriangle((Vector2){ax - 5, bot - 6}, (Vector2){ax, bot + 1}, (Vector2){ax + 5, bot - 6}, col);
+                else DrawTriangle((Vector2){ax + 5, top + 6}, (Vector2){ax, top - 1}, (Vector2){ax - 5, top + 6}, col);
+            } else {
+                DrawLineEx((Vector2){ax - 4, (top + bot) / 2}, (Vector2){ax + 4, (top + bot) / 2}, 1.5f, Fade(INK, 0.35f));
+            }
+        }
+        y += 48;
+    }
     /* chord chart: 4 measures per row */
     int fl = key_prefers_flats(&app.s);
     float cw = (area.width - 28) / 4.0f, ch = 30;
@@ -368,6 +418,7 @@ static void save_dialog(const char *ext_unused, const char *desc_unused) {
     else if (!strcmp(ext, ".png")) ok = sheet_png_write(&app.s, g, out) > 0;
     else if (!strcmp(ext, ".wav")) {
         Player *p = player_create(NULL, NULL, RATE);
+        player_set_strum(p, app.strum_kind);
         player_load(p, &app.s, g, &app.db, app.play_melody, app.play_chords, app.play_piano, app.tempo_scale);
         int frames; float *buf = player_render_all(p, &frames);
         ok = wav_write(out, buf, frames, RATE);
@@ -384,6 +435,7 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--screenshot") && i + 1 < argc) shot = argv[++i];
         else if (!strcmp(argv[i], "--rescan")) rescan_arg = 1;
+        else if (!strcmp(argv[i], "--strum") && i + 1 < argc) { i++; app.strum_kind = !strcmp(argv[i], "folk") ? STRUM_FOLK : !strcmp(argv[i], "eighths") ? STRUM_EIGHTHS : STRUM_BEATS; }
         else if (!strcmp(argv[i], "--at") && i + 1 < argc) app.show_tick = (int)(atof(argv[++i]) * TPQ);
         else if (!strcmp(argv[i], "--level") && i + 1 < argc) { i++; app.level = !strcmp(argv[i], "normal") ? LEVEL_NORMAL : !strcmp(argv[i], "difficult") ? LEVEL_HARD : LEVEL_EASY; }
         else file = argv[i];
@@ -476,9 +528,18 @@ int main(int argc, char **argv) {
         text(tp, bx + 32, 18, 17, INK);
         if (button(">", bx + 80, 10, 26, 34, 0) && app.tempo_scale < 2.0) app.tempo_scale += 0.1;
         bx += 116;
-        static const char *NT[] = {"Auto", "Staff", "TAB", "Jianpu", "Chords"};
-        if (button(NT[app.notation], bx, 10, 84, 34, app.notation != 0)) { app.notation = (app.notation + 1) % 5; if (app.path[0]) open_file(app.path); }
-        bx += 92;
+        static const char *NT[] = {"Read as: Auto", "Read as: Staff", "Read as: TAB", "Read as: Jianpu", "Read as: Chords"};
+        if (button(NT[app.notation], bx, 10, 150, 34, app.notation != 0)) { app.notation = (app.notation + 1) % 5; if (app.path[0]) open_file(app.path); }
+        if (CheckCollisionPointRec(GetMousePosition(), (Rectangle){bx, 10, 150, 34})) {
+            app.hint = "What kind of sheet music this is (click to change, the page is read again):\n"
+                       "Auto: the app works it out (use this unless it reads the page wrongly)\n"
+                       "Staff: ordinary notes on five lines\n"
+                       "TAB: guitar tablature, fret numbers on six lines\n"
+                       "Jianpu: numbered notation, digits 1 to 7\n"
+                       "Chords: a chord sheet, chord names over lyrics";
+            app.hint_at = (Vector2){bx, 48};
+        }
+        bx += 158;
         if (app.loaded && app.npages > 0) {
             if (button("On sheet", bx, 10, 84, 34, app.sheet_chords)) app.sheet_chords = !app.sheet_chords;
             bx += 92;
@@ -490,6 +551,19 @@ int main(int argc, char **argv) {
         float side = W * 0.38f; if (side < 420) side = 420;
         draw_page_view((Rectangle){0, 56, W - side, H - 56 - 28});
         draw_side((Rectangle){W - side, 56, side, H - 56 - 28});
+        if (app.hint) {
+            /* tooltip, on top of everything */
+            const char *h = app.hint; int nlines = 1; float wmax = 0;
+            char line[256]; const char *p = h;
+            while (*p) { const char *e = strchr(p, '\n'); size_t n = e ? (size_t)(e - p) : strlen(p); if (n > 255) n = 255; memcpy(line, p, n); line[n] = 0; float w = text_w(line, 16); if (w > wmax) wmax = w; if (!e) break; p = e + 1; nlines++; }
+            float hx = app.hint_at.x, hy = app.hint_at.y + 18;
+            if (hx + wmax + 20 > W) hx = W - wmax - 20;
+            DrawRectangleRec((Rectangle){hx, hy, wmax + 16, nlines * 20 + 10}, (Color){255, 252, 240, 250});
+            DrawRectangleLinesEx((Rectangle){hx, hy, wmax + 16, nlines * 20 + 10}, 1, INK);
+            p = h; float ly = hy + 5;
+            while (*p) { const char *e = strchr(p, '\n'); size_t n = e ? (size_t)(e - p) : strlen(p); if (n > 255) n = 255; memcpy(line, p, n); line[n] = 0; text(line, hx + 8, ly, 16, INK); ly += 20; if (!e) break; p = e + 1; }
+            app.hint = NULL;
+        }
         DrawRectangle(0, H - 28, W, 28, PANEL);
         text(app.status, 10, H - 24, 17, INK);
         if (app.loaded && app.npages > 0 && !loading) {

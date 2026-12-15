@@ -6,6 +6,7 @@
 #include "formats.h"
 #include "theory.h"
 #include "sheet.h"
+#include "strum.h"
 #include "guitar.h"
 #include "player.h"
 #include "omr.h"
@@ -26,6 +27,7 @@ static void usage(void) {
          "  --notes              print the recognised notes\n"
          "  --ignore-printed     ignore chord symbols printed in the score\n"
          "  --transpose N        transpose by N semitones before suggesting chords\n"
+         "  --strum P            how the chords are strummed: beats (default), folk or eighths\n"
          "  --rescan             read the page again in other ways to fill in measures that do not add up\n"
          "  --sheet FILE.png     write the page(s) with the suggested chords written above the music\n"
          "  --midi FILE          write a MIDI file (melody + chords of the chosen level)\n"
@@ -43,7 +45,7 @@ static void usage(void) {
 int main(int argc, char **argv) {
     const char *in = NULL, *midi = NULL, *mxl = NULL, *abc = NULL, *wav = NULL, *sf2 = NULL, *json = NULL;
     int level = -1, grain = GRAIN_AUTO, diagrams = 0, shownotes = 0, play = 0, withchords = 0, withpiano = 0, transpose = 0, tempo = 0;
-    int notation = NOTATION_AUTO, ignore_printed = 0, rescan = 0;
+    int notation = NOTATION_AUTO, ignore_printed = 0, rescan = 0, strum_kind = STRUM_BEATS;
     const char *sheet = NULL;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -55,6 +57,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--ignore-printed")) ignore_printed = 1;
         else if (!strcmp(a, "--notes")) shownotes = 1;
         else if (!strcmp(a, "--rescan")) rescan = 1;
+        else if (!strcmp(a, "--strum")) { i++; strum_kind = !strcmp(v, "folk") ? STRUM_FOLK : !strcmp(v, "eighths") ? STRUM_EIGHTHS : STRUM_BEATS; }
         else if (!strcmp(a, "--sheet")) { i++; sheet = v; }
         else if (!strcmp(a, "--transpose")) { i++; transpose = atoi(v); }
         else if (!strcmp(a, "--tempo")) { i++; tempo = atoi(v); }
@@ -89,6 +92,16 @@ int main(int argc, char **argv) {
     for (int l = 0; l < NLEVELS; l++) theory_suggest(&s, &db, l, grain, &sg[l]);
 
     report_print(stdout, &s, sg, &db, level, diagrams, shownotes);
+    {
+        /* how the guitar part is strummed: D = down stroke, U = up stroke, - = let ring */
+        StrumPattern pat;
+        strum_pattern(&s, strum_kind, &pat);
+        printf("\n== strumming ==  (%s; D = down, U = up, - = let it ring; --strum beats|folk|eighths)\n count:", pat.name);
+        for (int i = 0; i < pat.nslots; i++) printf(" %-2s", pat.count[i]);
+        printf("\n strum:");
+        for (int i = 0; i < pat.nslots; i++) printf(" %c ", pat.grid[i]);
+        printf("\n");
+    }
     if (json) report_json(json, &s, sg, &db);
 
     int out_level = level >= 0 ? level : LEVEL_NORMAL;
@@ -111,6 +124,7 @@ int main(int argc, char **argv) {
     if (abc && !abc_write(&s, abc, ch, tk, g->nslots)) fprintf(stderr, "cannot write %s\n", abc);
     if (wav || play) {
         Player *p = player_create(sf2, argv[0], 44100);
+        player_set_strum(p, strum_kind);
         player_load(p, &s, g, &db, 1, withchords, withpiano, 1.0);
         fprintf(stderr, "voice: %s\n", player_voice_name(p));
         int frames;

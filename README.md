@@ -41,8 +41,12 @@ Installers are on the [Releases](../../releases) page:
 
 * choose *Easy*, *Normal* or *Difficult* to see the chord chart and the diagrams,
 * use *Play* to hear the melody (piano) and the chords (strummed guitar). *Melody* and *Chords* turn each part on or off. On a song with a piano part, *Piano* plays that part along with the melody. Playback follows the order of playing: repeats, 1st/2nd endings, D.C., D.S., Fine and To Coda/Coda. A bar moves through the line being played,
+* see how the guitar strums under *Strum* in the side panel: one measure counted out ("1 & 2 & ..."), with an arrow for each down or up stroke; the stroke being played lights up. Click the pattern name to change it:
+  * *Beats*: a down stroke on every beat (the default),
+  * *Folk*: D - D U - U D U in 4/4 (D - D U D U in 3/4, D D U D D U in 6/8),
+  * *Eighths*: down on each beat, up on each "and",
 * use *Key* to transpose and the `<` `>` buttons to change the tempo,
-* use the notation button (*Auto*, *Staff*, *TAB*, *Jianpu*, *Chords*) to force a reader when auto-detection picks the wrong one,
+* *Read as* says what kind of sheet music the page is. Leave it on *Auto* unless the page is read wrongly; then click to choose *Staff* (notes on five lines), *TAB* (fret numbers on six lines), *Jianpu* (简谱, digits 1 to 7) or *Chords* (chord names over lyrics). Hover over it for this list,
 * the suggested chords of the chosen level are written on the page above the music, where they change, as on a lead sheet. This works for staff, TAB and 简谱. *On sheet* turns this on or off; it starts off when the page already has printed chord names,
 * when some measures do not add up (the status line says so), click *Rescan*. It reads the page again in other ways (darker and lighter ink threshold, enlarged) and keeps the reading, or the single measures, where the notes add up,
 * use *Save as...* to export MIDI, MusicXML (opens in MuseScore), ABC, a WAV recording, or the page with the chords written on it (PNG).
@@ -58,6 +62,7 @@ chords-maker-cli --play --with-piano song.pdf   # melody together with the score
 chords-maker-cli --midi out.mid --musicxml out.musicxml --wav out.wav --level normal song.png
 chords-maker-cli --transpose -2 song.abc        # transpose before choosing chords
 chords-maker-cli --type jianpu page.png         # force a notation reader
+chords-maker-cli --play --with-chords --strum folk song.png   # hear it with the folk strum
 chords-maker-cli --rescan photo.jpg             # read again to fill in measures that do not add up
 chords-maker-cli --level easy --sheet out.png page.jpg   # the page with the easy chords written on it
 ```
@@ -94,7 +99,7 @@ Everything except the build tooling is C11.
    * The key comes from Krumhansl–Schmuckler correlation with the Krumhansl & Kessler profiles, steered by the key signature.
    * Chord fitting scores the chords for each half-measure (template matching after Pardo & Birmingham) and adds a diatonic prior. A Viterbi pass over the whole song keeps the harmonic rhythm steady and prefers common progressions.
    * Each level has its own chord vocabulary. Guitar shapes and fingerings come from the [chords-db](https://github.com/tombatossals/chords-db) database; a shape counts as *open* when it is at the nut, has no barre and no fret above 3.
-6. **Sound** (`src/player.c`): the melody plays through TinySoundFont with the CC0 *Upright Piano KW* SoundFont from FreePats; without it, a small built-in piano model plays instead. Chords are strummed with Karplus–Strong string synthesis using the voicing shown in the diagram. Output goes through raylib (window) or miniaudio (command line).
+6. **Sound** (`src/player.c`): the melody plays through TinySoundFont with the CC0 *Upright Piano KW* SoundFont from FreePats; without it, a small built-in piano model plays instead. Chords are strummed with Karplus–Strong string synthesis using the voicing shown in the diagram, following the chosen strum pattern (`src/strum.c`): a down stroke sounds the strings from low to high, an up stroke from high to low, a little quicker and softer, and the first beat and each new chord are accented. Output goes through raylib (window) or miniaudio (command line).
 
 No C library for symbolic music theory exists (the open ones are C++, Python or JavaScript), so these
 published methods are implemented here. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
