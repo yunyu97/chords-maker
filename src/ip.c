@@ -1,5 +1,6 @@
 /* ip.c - binarisation, deskew, connected components, integral images. */
 #include "ip.h"
+#include "omr.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -70,6 +71,9 @@ Bin bin_from_image(PageImage *im, int deskew, double *angle) {
     int th = otsu(im);
     if (th > 200) th = 200;
     if (th < 60) th = 128;
+    /* rescan readings: thicker or thinner ink */
+    if (sc_scan_variant == 1 || sc_scan_variant == 4) th += 22;
+    else if (sc_scan_variant == 2) th -= 22;
     Bin b = {im->w, im->h, malloc((size_t)im->w * im->h)};
     size_t n = (size_t)im->w * im->h;
     for (size_t i = 0; i < n; i++) b.b[i] = im->px[i] < th;

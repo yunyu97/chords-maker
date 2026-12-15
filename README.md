@@ -30,9 +30,9 @@ When the score already prints chord names, they are read and become the starting
 
 Installers are on the [Releases](../../releases) page:
 
-* **Windows**: `Chords Maker-windows-setup.exe` (installer) or `Chords Maker-windows-portable.zip`
-* **Linux**: `Chords Maker-linux-x86_64.tar.gz` (run `Chords Maker/chords-maker`)
-* **macOS**: `Chords Maker-macos.zip`. The app is not notarised: on first launch, open
+* **Windows**: `ChordsMaker-windows-setup.exe` (installer) or `ChordsMaker-windows-portable.zip`. The installer finds an earlier Chords Maker (any version, in any folder, for you or for all users) and uninstalls it first, so only one copy stays.
+* **Linux**: `ChordsMaker-linux-x86_64.tar.gz` (run `ChordsMaker/chords-maker`)
+* **macOS**: `ChordsMaker-macos.zip`. The app is not notarised: on first launch, open
   *System Settings > Privacy & Security* and click *Open Anyway*.
 
 ## Using it
@@ -43,7 +43,9 @@ Installers are on the [Releases](../../releases) page:
 * use *Play* to hear the melody (piano) and the chords (strummed guitar). *Melody* and *Chords* turn each part on or off. On a song with a piano part, *Piano* plays that part along with the melody. Playback follows the order of playing: repeats, 1st/2nd endings, D.C., D.S., Fine and To Coda/Coda. A bar moves through the line being played,
 * use *Key* to transpose and the `<` `>` buttons to change the tempo,
 * use the notation button (*Auto*, *Staff*, *TAB*, *Jianpu*, *Chords*) to force a reader when auto-detection picks the wrong one,
-* use *Save as...* to export MIDI, MusicXML (opens in MuseScore), ABC or a WAV recording.
+* the suggested chords of the chosen level are written on the page above the music, where they change, as on a lead sheet. This works for staff, TAB and 简谱. *On sheet* turns this on or off; it starts off when the page already has printed chord names,
+* when some measures do not add up (the status line says so), click *Rescan*. It reads the page again in other ways (darker and lighter ink threshold, enlarged) and keeps the reading, or the single measures, where the notes add up,
+* use *Save as...* to export MIDI, MusicXML (opens in MuseScore), ABC, a WAV recording, or the page with the chords written on it (PNG).
 
 **Command line**: run `chords-maker-cli [options] <file>`.
 
@@ -56,6 +58,8 @@ chords-maker-cli --play --with-piano song.pdf   # melody together with the score
 chords-maker-cli --midi out.mid --musicxml out.musicxml --wav out.wav --level normal song.png
 chords-maker-cli --transpose -2 song.abc        # transpose before choosing chords
 chords-maker-cli --type jianpu page.png         # force a notation reader
+chords-maker-cli --rescan photo.jpg             # read again to fill in measures that do not add up
+chords-maker-cli --level easy --sheet out.png page.jpg   # the page with the easy chords written on it
 ```
 
 Example output (the bundled `examples/happy-birthday-staff-chords.png`):

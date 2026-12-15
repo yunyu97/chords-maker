@@ -15,6 +15,7 @@
 #include "omr.h"
 #include "report.h"
 #include "util.h"
+#include "sheet.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,6 +49,7 @@ typedef struct {
     int transpose;
     double tempo_scale;
     Texture2D pages[16]; int npages;
+    int sheet_chords;   /* the suggested chords written on the page view */
     float scroll;
     char path[1024];
     char status[512];
@@ -91,18 +93,19 @@ static void analyse(void) {
 static void stop(void) { app.playing = 0; if (app.audio_ok) StopAudioStream(app.stream); }
 
 /* Reading runs on a worker thread so the window stays responsive. */
-typedef struct { char path[1024]; int notation; Score s; int ok; char err[512]; volatile int done; } LoadJob;
+typedef struct { char path[1024]; int notation; Score s; int ok; char err[512]; volatile int done; int rescan; char msg[256]; } LoadJob;
 static LoadJob job;
 static int loading;
 
 static int load_worker(void *arg) {
     LoadJob *j = arg;
     j->ok = load_score_file(j->path, j->notation, &j->s, j->err, sizeof j->err);
+    if (j->ok && j->rescan) score_rescan(j->path, j->notation, &j->s, j->msg, sizeof j->msg);
     j->done = 1;
     return 0;
 }
 
-static void open_file(const char *path) {
+static void open_file_ex(const char *path, int rescan) {
     if (loading) return;
     stop();
     if (app.loaded) { score_free(&app.s); app.loaded = 0; }
@@ -111,9 +114,12 @@ static void open_file(const char *path) {
     memset(&job, 0, sizeof job);
     snprintf(job.path, sizeof job.path, "%s", path);
     job.notation = app.notation;
+    job.rescan = rescan;
     loading = 1;
     if (!sc_thread_run(load_worker, &job)) load_worker(&job);   /* no thread: read here */
 }
+
+static void open_file(const char *path) { open_file_ex(path, 0); }
 
 /* called every frame: shows progress, and installs the score once the worker is done */
 static void poll_loading(void) {
@@ -121,7 +127,8 @@ static void poll_loading(void) {
     if (!job.done) {
         static const char *spin[4] = {"", ".", "..", "..."};
         int k = (int)(GetTime() * 3) % 4;
-        if (sc_progress_pages > 1) snprintf(app.status, sizeof app.status, "Reading %s: page %d of %d%s", GetFileName(job.path), sc_progress_page, sc_progress_pages, spin[k]);
+        if (job.rescan) snprintf(app.status, sizeof app.status, "Rescanning %s: reading it again in other ways%s", GetFileName(job.path), spin[k]);
+        else if (sc_progress_pages > 1) snprintf(app.status, sizeof app.status, "Reading %s: page %d of %d%s", GetFileName(job.path), sc_progress_page, sc_progress_pages, spin[k]);
         else snprintf(app.status, sizeof app.status, "Reading %s%s", GetFileName(job.path), spin[k]);
         return;
     }
@@ -143,10 +150,12 @@ static void poll_loading(void) {
     }
     TM("page textures");
     app.scroll = 0;
+    app.sheet_chords = app.s.nchords == 0;   /* printed chord names are already on the page */
     int nn = 0; for (int i = 0; i < app.s.nnotes; i++) if (app.s.notes[i].npitch) nn++;
     snprintf(app.status, sizeof app.status, "%s: %d melody notes%s, %d measures, %d chord symbols%s", GetFileName(job.path), nn,
              app.s.nacc ? " (piano part used for the chords; \"Piano\" plays it along)" : "", app.s.nmeasures, app.s.nchords,
-             app.s.warnings[0] ? "  (some measures look wrong: see the warnings)" : "");
+             app.s.warnings[0] ? "  (some measures look wrong: try Rescan)" : "");
+    if (job.rescan && job.msg[0]) snprintf(app.status, sizeof app.status, "%s: %s", GetFileName(job.path), job.msg);
 }
 
 static void start_playback(void) {
@@ -233,6 +242,20 @@ static void draw_page_view(Rectangle area) {
             const ChordSym *c = &app.s.chords[i];
             if (c->box.page != p) continue;
             DrawRectangleLinesEx((Rectangle){area.x + 10 + c->box.x * sc - 2, y + c->box.y * sc - 2, c->box.w * sc + 4, c->box.h * sc + 4}, 1.5f, CHORDBOX);
+        }
+        /* the suggested chords, written above the music where they change */
+        if (app.sheet_chords) {
+            const Suggestion *g = &app.sg[app.level];
+            static SheetLabel lab[2048];
+            int nlab = sheet_chord_labels(&app.s, g, lab, 2048);
+            for (int k = 0; k < nlab; k++) {
+                if (lab[k].page != p) continue;
+                float fs = lab[k].size * sc; if (fs < 11) fs = 11;
+                float lx = area.x + 10 + lab[k].x * sc, ly = y + lab[k].y * sc - fs;
+                float tw = text_w(lab[k].name, fs);
+                DrawRectangleRec((Rectangle){lx - 3, ly - 1, tw + 6, fs + 2}, Fade((Color){255, 246, 214, 255}, 0.8f));
+                text(lab[k].name, lx, ly, fs, (Color){160, 10, 30, 255});
+            }
         }
         /* the playback bar: through the whole system (voice and piano), or the one staff */
         if (bl >= 0 && app.s.plines[bl].page == p) {
@@ -324,8 +347,8 @@ static void save_dialog(const char *ext_unused, const char *desc_unused) {
     if (!app.loaded) return;
     char def[1100];
     snprintf(def, sizeof def, "%s.mid", app.s.title[0] ? app.s.title : "score");
-    const char *pats[4] = {"*.mid", "*.musicxml", "*.abc", "*.wav"};
-    const char *out = tinyfd_saveFileDialog("Save as MIDI (.mid), MusicXML (.musicxml), ABC (.abc) or audio (.wav)", def, 4, pats, "MIDI, MusicXML, ABC or WAV");
+    const char *pats[5] = {"*.mid", "*.musicxml", "*.abc", "*.wav", "*.png"};
+    const char *out = tinyfd_saveFileDialog("Save as MIDI (.mid), MusicXML (.musicxml), ABC (.abc), audio (.wav) or the sheet with chords (.png)", def, 5, pats, "MIDI, MusicXML, ABC, WAV or PNG");
     if (!out) return;
     const char *ext = strrchr(out, '.');
     if (!ext) ext = ".mid";
@@ -342,6 +365,7 @@ static void save_dialog(const char *ext_unused, const char *desc_unused) {
     if (!strcmp(ext, ".mid") || !strcmp(ext, ".midi")) ok = midi_write(&app.s, out, tk, ln, (const int (*)[6])vm, g->nslots);
     else if (!strcmp(ext, ".musicxml") || !strcmp(ext, ".xml")) ok = musicxml_write(&app.s, out, ch, tk, g->nslots);
     else if (!strcmp(ext, ".abc")) ok = abc_write(&app.s, out, ch, tk, g->nslots);
+    else if (!strcmp(ext, ".png")) ok = sheet_png_write(&app.s, g, out) > 0;
     else if (!strcmp(ext, ".wav")) {
         Player *p = player_create(NULL, NULL, RATE);
         player_load(p, &app.s, g, &app.db, app.play_melody, app.play_chords, app.play_piano, app.tempo_scale);
@@ -355,9 +379,11 @@ static void save_dialog(const char *ext_unused, const char *desc_unused) {
 
 int main(int argc, char **argv) {
     const char *shot = NULL, *file = NULL;
+    int rescan_arg = 0;
     app.level = LEVEL_EASY; app.play_melody = 1; app.play_chords = 1; app.tempo_scale = 1.0; app.show_tick = -1;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--screenshot") && i + 1 < argc) shot = argv[++i];
+        else if (!strcmp(argv[i], "--rescan")) rescan_arg = 1;
         else if (!strcmp(argv[i], "--at") && i + 1 < argc) app.show_tick = (int)(atof(argv[++i]) * TPQ);
         else if (!strcmp(argv[i], "--level") && i + 1 < argc) { i++; app.level = !strcmp(argv[i], "normal") ? LEVEL_NORMAL : !strcmp(argv[i], "difficult") ? LEVEL_HARD : LEVEL_EASY; }
         else file = argv[i];
@@ -398,7 +424,7 @@ int main(int argc, char **argv) {
     app.pl = player_create(NULL, argv[0], RATE);
     TM("player (SoundFont)");
     if (!app.status[0]) snprintf(app.status, sizeof app.status, "Ready. Playback voice: %s", player_voice_name(app.pl));
-    if (file) open_file(file);
+    if (file) open_file_ex(file, rescan_arg);
 
     int frames = 0;
     while (!WindowShouldClose()) {
@@ -436,8 +462,8 @@ int main(int argc, char **argv) {
         bx += 10;
         for (int l = 0; l < NLEVELS; l++) {
             static const char *L[] = {"Easy", "Normal", "Difficult"};
-            if (button(L[l], bx, 10, 92, 34, app.level == l)) { app.level = l; if (app.playing) start_playback(); }
-            bx += 96;
+            if (button(L[l], bx, 10, 84, 34, app.level == l)) { app.level = l; if (app.playing) start_playback(); }
+            bx += 88;
         }
         bx += 10;
         if (button("-", bx, 10, 30, 34, 0) && app.loaded) { app.transpose--; score_transpose(&app.s, -1); analyse(); }
@@ -453,6 +479,10 @@ int main(int argc, char **argv) {
         static const char *NT[] = {"Auto", "Staff", "TAB", "Jianpu", "Chords"};
         if (button(NT[app.notation], bx, 10, 84, 34, app.notation != 0)) { app.notation = (app.notation + 1) % 5; if (app.path[0]) open_file(app.path); }
         bx += 92;
+        if (app.loaded && app.npages > 0) {
+            if (button("On sheet", bx, 10, 84, 34, app.sheet_chords)) app.sheet_chords = !app.sheet_chords;
+            bx += 92;
+        }
         float ex = W - 110.0f;
         if (ex < bx) ex = bx;
         if (button("Save as...", ex, 10, 100, 34, 0)) save_dialog(NULL, NULL);
@@ -462,6 +492,10 @@ int main(int argc, char **argv) {
         draw_side((Rectangle){W - side, 56, side, H - 56 - 28});
         DrawRectangle(0, H - 28, W, 28, PANEL);
         text(app.status, 10, H - 24, 17, INK);
+        if (app.loaded && app.npages > 0 && !loading) {
+            /* read the page again in other ways, for notes that were missed */
+            if (button("Rescan", W - 96.0f, H - 27.0f, 88, 26, 0)) { stop(); open_file_ex(app.path, 1); }
+        }
         EndDrawing();
         if (frames < 3 && !loading) TM("frame");
         if (shot && !loading && ++frames >= 3) {

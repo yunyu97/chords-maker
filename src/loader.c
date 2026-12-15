@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
+#include <stdlib.h>
 
 const char *notation_name(int n) {
     static const char *N[] = {"auto", "staff", "tab", "jianpu", "chords"};
@@ -26,6 +27,24 @@ int load_score_file(const char *path, int notation, Score *s, char *err, int err
     PageImage pages[16];
     int n = image_load_pages(path, pages, 16, 300, err, errlen);
     if (n <= 0) return 0;
+    if (sc_scan_variant >= 3) {
+        /* rescan reading: the page enlarged by half, so small dots and thin strokes survive */
+        for (int i = 0; i < n; i++) {
+            int w = pages[i].w * 3 / 2, h = pages[i].h * 3 / 2;
+            if (w > 5200) continue;
+            unsigned char *px = malloc((size_t)w * h);
+            for (int y = 0; y < h; y++) {
+                double sy = y / 1.5; int y0 = (int)sy; double fy = sy - y0; if (y0 >= pages[i].h - 1) { y0 = pages[i].h - 2; fy = 1; }
+                for (int x = 0; x < w; x++) {
+                    double sx = x / 1.5; int x0 = (int)sx; double fx = sx - x0; if (x0 >= pages[i].w - 1) { x0 = pages[i].w - 2; fx = 1; }
+                    const unsigned char *p = pages[i].px + (size_t)y0 * pages[i].w + x0;
+                    double v = (1 - fx) * (1 - fy) * p[0] + fx * (1 - fy) * p[1] + (1 - fx) * fy * p[pages[i].w] + fx * fy * p[pages[i].w + 1];
+                    px[(size_t)y * w + x] = (unsigned char)(v + 0.5);
+                }
+            }
+            free(pages[i].px); pages[i].px = px; pages[i].w = w; pages[i].h = h;
+        }
+    }
     int ok = omr_read_pages(pages, n, notation, s);
     for (int i = 0; i < n; i++) image_free(&pages[i]);
     if (!ok) snprintf(err, errlen, "no music found on the page%s", n > 1 ? "s" : "");

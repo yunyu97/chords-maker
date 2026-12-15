@@ -5,6 +5,7 @@
 #include "score.h"
 #include "formats.h"
 #include "theory.h"
+#include "sheet.h"
 #include "guitar.h"
 #include "player.h"
 #include "omr.h"
@@ -25,6 +26,8 @@ static void usage(void) {
          "  --notes              print the recognised notes\n"
          "  --ignore-printed     ignore chord symbols printed in the score\n"
          "  --transpose N        transpose by N semitones before suggesting chords\n"
+         "  --rescan             read the page again in other ways to fill in measures that do not add up\n"
+         "  --sheet FILE.png     write the page(s) with the suggested chords written above the music\n"
          "  --midi FILE          write a MIDI file (melody + chords of the chosen level)\n"
          "  --musicxml FILE      write MusicXML with chord symbols\n"
          "  --abc FILE           write ABC with chord symbols\n"
@@ -40,7 +43,8 @@ static void usage(void) {
 int main(int argc, char **argv) {
     const char *in = NULL, *midi = NULL, *mxl = NULL, *abc = NULL, *wav = NULL, *sf2 = NULL, *json = NULL;
     int level = -1, grain = GRAIN_AUTO, diagrams = 0, shownotes = 0, play = 0, withchords = 0, withpiano = 0, transpose = 0, tempo = 0;
-    int notation = NOTATION_AUTO, ignore_printed = 0;
+    int notation = NOTATION_AUTO, ignore_printed = 0, rescan = 0;
+    const char *sheet = NULL;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         const char *v = (i + 1 < argc) ? argv[i + 1] : "";
@@ -50,6 +54,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--diagrams")) diagrams = 1;
         else if (!strcmp(a, "--ignore-printed")) ignore_printed = 1;
         else if (!strcmp(a, "--notes")) shownotes = 1;
+        else if (!strcmp(a, "--rescan")) rescan = 1;
+        else if (!strcmp(a, "--sheet")) { i++; sheet = v; }
         else if (!strcmp(a, "--transpose")) { i++; transpose = atoi(v); }
         else if (!strcmp(a, "--tempo")) { i++; tempo = atoi(v); }
         else if (!strcmp(a, "--midi")) { i++; midi = v; }
@@ -73,6 +79,7 @@ int main(int argc, char **argv) {
     Score s;
     char err[512] = "";
     if (!load_score_file(in, notation, &s, err, sizeof err)) { fprintf(stderr, "%s: %s\n", in, err[0] ? err : "nothing recognised"); return 1; }
+    if (rescan) { char msg[256]; score_rescan(in, notation, &s, msg, sizeof msg); fprintf(stderr, "%s\n", msg); }
     if (tempo > 0) s.tempo = tempo;
     if (ignore_printed) s.nchords = 0;
     if (transpose) score_transpose(&s, transpose);
@@ -86,6 +93,11 @@ int main(int argc, char **argv) {
 
     int out_level = level >= 0 ? level : LEVEL_NORMAL;
     const Suggestion *g = &sg[out_level];
+    if (sheet) {
+        int nw = sheet_png_write(&s, g, sheet);
+        if (nw) fprintf(stderr, "wrote %s%s (chords: %s level)\n", sheet, nw > 1 ? " and the following pages" : "", out_level == LEVEL_EASY ? "easy" : out_level == LEVEL_NORMAL ? "normal" : "difficult");
+        else fprintf(stderr, "cannot write %s (no page image, or the font is missing)\n", sheet);
+    }
     ScChord *ch = malloc(sizeof(ScChord) * (g->nslots + 1));
     int *tk = malloc(sizeof(int) * (g->nslots + 1)), *ln = malloc(sizeof(int) * (g->nslots + 1));
     int (*vm)[6] = calloc(g->nslots + 1, sizeof *vm);

@@ -1,6 +1,6 @@
 /* sctool.c - test-suite helper (not shipped):
  *   sctool ly <in.abc> <out.ly> <style>          LilyPond source to engrave a tune
- *   sctool eval <truth.abc> <input> <type> <label> [--printed]
+ *   sctool eval <truth.abc> <input> <type> <label> [--printed] [--rescan]
  *                                                 recognise input, compare with the truth, print a TSV row
  *   sctool table <results.tsv>                    markdown summary of the TSV rows
  *   sctool degrade <in.png> <out.png> <seed>      simulate a phone/scanner capture
@@ -135,7 +135,8 @@ static int order_ok(const Score *truth, const Score *rec) {
 
 static int do_eval(int argc, char **argv) {
     const char *truthp = argv[2], *in = argv[3], *type = argv[4], *label = argv[5];
-    int use_printed = argc > 6 && !strcmp(argv[6], "--printed");
+    int use_printed = 0, rescan = 0;
+    for (int a = 6; a < argc; a++) { if (!strcmp(argv[a], "--printed")) use_printed = 1; if (!strcmp(argv[a], "--rescan")) rescan = 1; }
     GuitarDB db;
     if (!guitar_load_default(&db, argv[0])) { fprintf(stderr, "no chords-db\n"); return 1; }
     Score truth, rec;
@@ -144,6 +145,7 @@ static int do_eval(int argc, char **argv) {
                    !strcmp(type, "jianpu") ? NOTATION_JIANPU : !strcmp(type, "chords") ? NOTATION_CHORDS : NOTATION_AUTO;
     char err[256] = "";
     int ok = load_score_file(in, notation, &rec, err, sizeof err);
+    if (ok && rescan) { char msg[256]; score_rescan(in, notation, &rec, msg, sizeof msg); }
     int tshift = !strcmp(type, "tab") ? -12 : 0;   /* TAB tests are engraved an octave down */
     if (tshift) score_transpose(&truth, tshift);
     static Tok ta[4096], tb[4096];
@@ -235,8 +237,9 @@ static int do_check(const char *path) {
     FILE *f = fopen(path, "r");
     if (!f) return 1;
     char line[2048];
-    const char *kinds[] = {"staff", "staff(scan)", "staff(pdf)", "staff(+chords)", "staff(+piano)", "tab(staff+tab)", "tab(tab)", "jianpu", "jianpu(font2)", "jianpu(scan)", "chords"};
-    double sum[11] = {0}, pr[11] = {0}, prt[11] = {0}; int cnt[11] = {0}, fails = 0;
+    const char *kinds[] = {"staff", "staff(scan)", "staff(scan+rescan)", "staff(pdf)", "staff(+chords)", "staff(+piano)", "tab(staff+tab)", "tab(tab)", "jianpu", "jianpu(font2)", "jianpu(scan)", "jianpu(scan+rescan)", "chords"};
+    enum { NK = sizeof kinds / sizeof kinds[0] };
+    double sum[NK] = {0}, pr[NK] = {0}, prt[NK] = {0}; int cnt[NK] = {0}, fails = 0;
     int ord_tot[2] = {0}, ord_ok[2] = {0};   /* [1]: clean staff images and PDFs (gated) */
     while (fgets(line, sizeof line, f)) {
         char label[128], type[32], ok[8]; int na, nb, pc, dc, bc, k, t, m, p, pt;
@@ -255,7 +258,7 @@ static int do_check(const char *path) {
         char kind[64];
         snprintf(kind, sizeof kind, "%s%s", type, suf ? suf : "");
         int ki = -1;
-        for (int i = 0; i < 11; i++) if (!strcmp(kinds[i], kind)) ki = i;
+        for (int i = 0; i < NK; i++) if (!strcmp(kinds[i], kind)) ki = i;
         if (ki < 0) continue;
         if (strcmp(ok, "ok")) fails++;
         double v = !strcmp(type, "chords") ? (pt ? (double)p / pt : 0) : !strcmp(kind, "tab(tab)") ? (double)pc / na : (double)bc / na;
@@ -264,7 +267,7 @@ static int do_check(const char *path) {
     }
     fclose(f);
     int bad = 0;
-    for (int i = 0; i < 11; i++) {
+    for (int i = 0; i < NK; i++) {
         if (!cnt[i]) continue;
         double mean = sum[i] / cnt[i];
         int gated = !strstr(kinds[i], "scan");

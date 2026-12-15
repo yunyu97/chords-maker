@@ -88,10 +88,19 @@ jobs:
           if (!(Test-Path "$dir\chords-maker.exe")) { throw "not installed" }
           & "$dir\chords-maker-cli.exe" --level easy examples\happy-birthday-staff-chords.pdf
           if ($LASTEXITCODE -ne 0) { throw "installed CLI failed" }
-          Start-Process -Wait -FilePath "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART"
+          # upgrade: installing again (here into another folder) removes the earlier copy first
+          $dir2 = "$env:RUNNER_TEMP\ChordsMakerTest2"
+          Start-Process -Wait -FilePath .\ChordsMaker-windows-setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/DIR=$dir2","/LOG=$env:RUNNER_TEMP\setup2.log"
           Start-Sleep -Seconds 3
-          if (Test-Path "$dir\chords-maker.exe") { throw "uninstall left files" }
-          Write-Host "install / run / uninstall OK"
+          Get-Content "$env:RUNNER_TEMP\setup2.log" | Select-String "earlier Chords Maker"
+          if (!(Test-Path "$dir2\chords-maker.exe")) { throw "upgrade did not install" }
+          if (Test-Path "$dir\chords-maker.exe") { throw "upgrade left the earlier copy in $dir" }
+          $keys = @(Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -like "*6C1E4B0A*" })
+          if ($keys.Count -ne 1) { throw "expected one installed copy, found $($keys.Count)" }
+          Start-Process -Wait -FilePath "$dir2\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART"
+          Start-Sleep -Seconds 3
+          if (Test-Path "$dir2\chords-maker.exe") { throw "uninstall left files" }
+          Write-Host "install / run / upgrade / uninstall OK"
       - uses: actions/upload-artifact@v4
         with:
           name: windows

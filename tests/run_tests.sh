@@ -24,6 +24,7 @@ for abc in tests/songs/*.abc; do
   "$SCTOOL" render chords "$abc" "$d/chords.png" "$FONT2"
   "$SCTOOL" eval "$abc" "$d/s0.png" staff "$name" >> "$OUT/results.tsv"
   "$SCTOOL" eval "$abc" "$d/s0_scan.jpg" staff "$name(scan)" >> "$OUT/results.tsv"
+  "$SCTOOL" eval "$abc" "$d/s0_scan.jpg" staff "$name(scan+rescan)" --rescan >> "$OUT/results.tsv"
   [ -f "$d/s0pdf.pdf" ] && "$SCTOOL" eval "$abc" "$d/s0pdf.pdf" staff "$name(pdf)" >> "$OUT/results.tsv" || true
   "$SCTOOL" eval "$abc" "$d/s1.png" staff "$name(+chords)" --printed >> "$OUT/results.tsv"
   "$SCTOOL" eval "$abc" "$d/s5.png" staff "$name(+piano)" >> "$OUT/results.tsv"
@@ -32,6 +33,7 @@ for abc in tests/songs/*.abc; do
   "$SCTOOL" eval "$abc" "$d/jianpu.png" jianpu "$name" >> "$OUT/results.tsv"
   "$SCTOOL" eval "$abc" "$d/jianpu2.png" jianpu "$name(font2)" >> "$OUT/results.tsv"
   "$SCTOOL" eval "$abc" "$d/jianpu_scan.jpg" jianpu "$name(scan)" >> "$OUT/results.tsv"
+  "$SCTOOL" eval "$abc" "$d/jianpu_scan.jpg" jianpu "$name(scan+rescan)" --rescan >> "$OUT/results.tsv"
   "$SCTOOL" eval "$abc" "$d/chords.png" chords "$name" --printed >> "$OUT/results.tsv"
 done
 "$SCTOOL" table "$OUT/results.tsv" > "$OUT/results.md"

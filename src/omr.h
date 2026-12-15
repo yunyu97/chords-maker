@@ -24,6 +24,13 @@ int  load_score_file(const char *path, int notation, Score *s, char *err, int er
 
 const char *notation_name(int n);
 
+/* Rescan: read the file again in other ways (ink threshold, enlarged) and take measures that
+ * did not add up from a reading that gets them right. Returns the number of measures fixed;
+ * msg says what happened. sc_scan_variant selects the reading (0 = normal). */
+int  score_rescan(const char *path, int notation, Score *s, char *msg, int msglen);
+int  score_bad_measures(const Score *s);
+extern int sc_scan_variant;
+
 /* progress of the current read, for a GUI status line: page being read (1-based) and page count */
 extern volatile int sc_progress_page, sc_progress_pages;
 
