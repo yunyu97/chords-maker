@@ -47,9 +47,9 @@ Installers are on the [Releases](../../releases) page:
   * *Eighths*: down on each beat, up on each "and",
 * use *Key* to transpose and the `<` `>` buttons to change the tempo,
 * *Read as* says what kind of sheet music the page is. Leave it on *Auto* unless the page is read wrongly; then click to choose *Staff* (notes on five lines), *TAB* (fret numbers on six lines), *Jianpu* (简谱, digits 1 to 7) or *Chords* (chord names over lyrics). Hover over it for this list,
-* the suggested chords of the chosen level are written on the page above the music, where they change, as on a lead sheet. This works for staff, TAB and 简谱. *On sheet* turns this on or off; it starts off when the page already has printed chord names,
+* the suggested chords of the chosen level are written on the page above the music, where they change, as on a lead sheet. This works for staff, TAB and 简谱. Point at a chord name on the page to see its fingering diagram. *On sheet* turns this on or off; it starts off when the page already has printed chord names,
 * when some measures do not add up (the status line says so), click *Rescan*. It reads the page again in other ways (darker and lighter ink threshold, enlarged) and keeps the reading, or the single measures, where the notes add up without losing notes. It helps with faint, blurred or small print; a symbol the reader does not know is missed the same way every time, and Rescan cannot fix that,
-* use *Save as...* to export MIDI, MusicXML (opens in MuseScore), ABC, a WAV recording, or the page with the chords written on it (PNG).
+* use *Save as...* to export MIDI, MusicXML (opens in MuseScore), ABC, a WAV recording, or the page with the chords written on it (PNG, with a chart of the chord diagrams above the first page, as in a song book).
 
 **Command line**: run `chords-maker-cli [options] <file>`.
 
@@ -64,7 +64,7 @@ chords-maker-cli --transpose -2 song.abc        # transpose before choosing chor
 chords-maker-cli --type jianpu page.png         # force a notation reader
 chords-maker-cli --play --with-chords --strum folk song.png   # hear it with the folk strum
 chords-maker-cli --rescan photo.jpg             # read again to fill in measures that do not add up
-chords-maker-cli --level easy --sheet out.png page.jpg   # the page with the easy chords written on it
+chords-maker-cli --level easy --sheet out.png page.jpg   # the page with the easy chords on it, and their diagrams
 ```
 
 Example output (the bundled `examples/happy-birthday-staff-chords.png`):

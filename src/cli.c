@@ -107,7 +107,7 @@ int main(int argc, char **argv) {
     int out_level = level >= 0 ? level : LEVEL_NORMAL;
     const Suggestion *g = &sg[out_level];
     if (sheet) {
-        int nw = sheet_png_write(&s, g, sheet);
+        int nw = sheet_png_write(&s, g, &db, sheet);
         if (nw) fprintf(stderr, "wrote %s%s (chords: %s level)\n", sheet, nw > 1 ? " and the following pages" : "", out_level == LEVEL_EASY ? "easy" : out_level == LEVEL_NORMAL ? "normal" : "difficult");
         else fprintf(stderr, "cannot write %s (no page image, or the font is missing)\n", sheet);
     }

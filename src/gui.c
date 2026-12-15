@@ -53,6 +53,7 @@ typedef struct {
     int sheet_chords;   /* the suggested chords written on the page view */
     int strum_kind;     /* STRUM_*: how the guitar strums (shown in the side panel) */
     const char *hint; Vector2 hint_at;   /* a tooltip to draw on top this frame */
+    int hover_slot; Vector2 hover_at;    /* a chord name on the sheet under the mouse (-1 none) */
     float scroll;
     char path[1024];
     char status[512];
@@ -62,6 +63,10 @@ typedef struct {
 } App;
 
 static App app;
+
+/* the mouse, or a fixed point for screenshots (--mouse X Y) */
+static int g_mouse_fixed; static Vector2 g_mouse_at;
+static Vector2 mouse_pos(void) { return g_mouse_fixed ? g_mouse_at : GetMousePosition(); }
 
 static void text(const char *t, float x, float y, float size, Color c) {
     if (app.have_font) DrawTextEx(app.font, t, (Vector2){x, y}, size, 0.5f, c);
@@ -73,7 +78,7 @@ static float text_w(const char *t, float size) {
 
 static int button(const char *label, float x, float y, float w, float h, int active) {
     Rectangle r = {x, y, w, h};
-    int hover = CheckCollisionPointRec(GetMousePosition(), r);
+    int hover = CheckCollisionPointRec(mouse_pos(), r);
     Color fill = active ? ACCENT : hover ? WOOD : (Color){255, 250, 235, 255};
     DrawRectangleRounded(r, 0.25f, 6, fill);
     DrawRectangleRoundedLinesEx(r, 0.25f, 6, 1.0f, INK);
@@ -257,8 +262,11 @@ static void draw_page_view(Rectangle area) {
                 float fs = lab[k].size * sc; if (fs < 11) fs = 11;
                 float lx = area.x + 10 + lab[k].x * sc, ly = y + lab[k].y * sc - fs;
                 float tw = text_w(lab[k].name, fs);
-                DrawRectangleRec((Rectangle){lx - 3, ly - 1, tw + 6, fs + 2}, Fade((Color){255, 246, 214, 255}, 0.8f));
+                Rectangle lr = {lx - 3, ly - 1, tw + 6, fs + 2};
+                int over = CheckCollisionPointRec(mouse_pos(), lr) && CheckCollisionPointRec(mouse_pos(), area);
+                DrawRectangleRec(lr, over ? Fade(HILITE, 0.5f) : Fade((Color){255, 246, 214, 255}, 0.8f));
                 text(lab[k].name, lx, ly, fs, (Color){160, 10, 30, 255});
+                if (over) { app.hover_slot = lab[k].slot; app.hover_at = (Vector2){lx, ly + fs + 4}; }
             }
         }
         /* the playback bar: through the whole system (voice and piano), or the one staff */
@@ -279,7 +287,7 @@ static void draw_page_view(Rectangle area) {
         if (bar_top < app.scroll + 20 || bar_bot > app.scroll + area.height - 20) app.scroll = bar_top - area.height * 0.25f;
     }
     float maxs = total - area.height; if (maxs < 0) maxs = 0;
-    if (CheckCollisionPointRec(GetMousePosition(), area)) app.scroll -= GetMouseWheelMove() * 80;
+    if (CheckCollisionPointRec(mouse_pos(), area)) app.scroll -= GetMouseWheelMove() * 80;
     if (app.scroll < 0) app.scroll = 0; if (app.scroll > maxs) app.scroll = maxs;
 }
 
@@ -315,8 +323,8 @@ static void draw_side(Rectangle area) {
             app.strum_kind = (app.strum_kind + 1) % STRUM_COUNT;
             if (app.playing) { double t = player_time(app.pl); start_playback(); player_seek(app.pl, t); }
         }
-        if (CheckCollisionPointRec(GetMousePosition(), (Rectangle){x + 54, y + 6, 96, 32}))
-            { app.hint = "How the chords are strummed (click to change):\nBeats: a down stroke on every beat\nFolk: D - D U - U D U (in 4/4)\nEighths: down on the beat, up on the \"and\""; app.hint_at = GetMousePosition(); }
+        if (CheckCollisionPointRec(mouse_pos(), (Rectangle){x + 54, y + 6, 96, 32}))
+            { app.hint = "How the chords are strummed (click to change):\nBeats: a down stroke on every beat\nFolk: D - D U - U D U (in 4/4)\nEighths: down on the beat, up on the \"and\""; app.hint_at = mouse_pos(); }
         /* which slot is sounding */
         int cur = -1;
         int pt = app.playing ? player_tick(app.pl) : app.show_tick;
@@ -415,7 +423,7 @@ static void save_dialog(const char *ext_unused, const char *desc_unused) {
     if (!strcmp(ext, ".mid") || !strcmp(ext, ".midi")) ok = midi_write(&app.s, out, tk, ln, (const int (*)[6])vm, g->nslots);
     else if (!strcmp(ext, ".musicxml") || !strcmp(ext, ".xml")) ok = musicxml_write(&app.s, out, ch, tk, g->nslots);
     else if (!strcmp(ext, ".abc")) ok = abc_write(&app.s, out, ch, tk, g->nslots);
-    else if (!strcmp(ext, ".png")) ok = sheet_png_write(&app.s, g, out) > 0;
+    else if (!strcmp(ext, ".png")) ok = sheet_png_write(&app.s, g, &app.db, out) > 0;
     else if (!strcmp(ext, ".wav")) {
         Player *p = player_create(NULL, NULL, RATE);
         player_set_strum(p, app.strum_kind);
@@ -430,11 +438,13 @@ static void save_dialog(const char *ext_unused, const char *desc_unused) {
 
 int main(int argc, char **argv) {
     const char *shot = NULL, *file = NULL;
-    int rescan_arg = 0;
+    int rescan_arg = 0, mouse_x = -1, mouse_y = -1;
+    app.hover_slot = -1;
     app.level = LEVEL_EASY; app.play_melody = 1; app.play_chords = 1; app.tempo_scale = 1.0; app.show_tick = -1;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--screenshot") && i + 1 < argc) shot = argv[++i];
         else if (!strcmp(argv[i], "--rescan")) rescan_arg = 1;
+        else if (!strcmp(argv[i], "--mouse") && i + 2 < argc) { mouse_x = atoi(argv[i + 1]); mouse_y = atoi(argv[i + 2]); i += 2; }
         else if (!strcmp(argv[i], "--strum") && i + 1 < argc) { i++; app.strum_kind = !strcmp(argv[i], "folk") ? STRUM_FOLK : !strcmp(argv[i], "eighths") ? STRUM_EIGHTHS : STRUM_BEATS; }
         else if (!strcmp(argv[i], "--at") && i + 1 < argc) app.show_tick = (int)(atof(argv[++i]) * TPQ);
         else if (!strcmp(argv[i], "--level") && i + 1 < argc) { i++; app.level = !strcmp(argv[i], "normal") ? LEVEL_NORMAL : !strcmp(argv[i], "difficult") ? LEVEL_HARD : LEVEL_EASY; }
@@ -488,6 +498,7 @@ int main(int argc, char **argv) {
         poll_loading();
         feed_audio();
         int W = GetScreenWidth(), H = GetScreenHeight();
+        if (mouse_x >= 0) { g_mouse_fixed = 1; g_mouse_at = (Vector2){(float)mouse_x, (float)mouse_y}; }   /* --mouse: for screenshots */
         BeginDrawing();
         ClearBackground(BG);
         /* toolbar */
@@ -530,7 +541,7 @@ int main(int argc, char **argv) {
         bx += 116;
         static const char *NT[] = {"Read as: Auto", "Read as: Staff", "Read as: TAB", "Read as: Jianpu", "Read as: Chords"};
         if (button(NT[app.notation], bx, 10, 150, 34, app.notation != 0)) { app.notation = (app.notation + 1) % 5; if (app.path[0]) open_file(app.path); }
-        if (CheckCollisionPointRec(GetMousePosition(), (Rectangle){bx, 10, 150, 34})) {
+        if (CheckCollisionPointRec(mouse_pos(), (Rectangle){bx, 10, 150, 34})) {
             app.hint = "What kind of sheet music this is (click to change, the page is read again):\n"
                        "Auto: the app works it out (use this unless it reads the page wrongly)\n"
                        "Staff: ordinary notes on five lines\n"
@@ -551,6 +562,21 @@ int main(int argc, char **argv) {
         float side = W * 0.38f; if (side < 420) side = 420;
         draw_page_view((Rectangle){0, 56, W - side, H - 56 - 28});
         draw_side((Rectangle){W - side, 56, side, H - 56 - 28});
+        if (app.hover_slot >= 0 && app.loaded && app.hover_slot < app.sg[app.level].nslots) {
+            /* the fingering of the chord name under the mouse */
+            const Suggestion *g = &app.sg[app.level];
+            const ChordSlot *sl = &g->slots[app.hover_slot];
+            char nm[24]; chord_name(g->capo ? &sl->shape : &sl->sounding, nm, g->capo ? 0 : key_prefers_flats(&app.s));
+            float pw = 150, ph = pw * 1.25f + 30;
+            float px = app.hover_at.x, py = app.hover_at.y;
+            if (px + pw + 10 > W) px = W - pw - 10;
+            if (py + ph + 10 > H) py = app.hover_at.y - ph - 40;
+            DrawRectangleRounded((Rectangle){px - 8, py - 8, pw + 16, ph + 16}, 0.08f, 6, (Color){255, 252, 240, 250});
+            DrawRectangleRoundedLinesEx((Rectangle){px - 8, py - 8, pw + 16, ph + 16}, 0.08f, 6, 1.2f, INK);
+            draw_diagram(guitar_voicing(&app.db, sl->shape.root, sl->shape.quality, sl->voicing), nm, px, py, pw);
+            if (g->capo) { char cp[32]; snprintf(cp, sizeof cp, "capo %d", g->capo); text(cp, px, py + ph - 14, 14, ACCENT); }
+        }
+        app.hover_slot = -1;
         if (app.hint) {
             /* tooltip, on top of everything */
             const char *h = app.hint; int nlines = 1; float wmax = 0;
