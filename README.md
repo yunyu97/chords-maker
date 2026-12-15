@@ -116,11 +116,12 @@ Results of the CI run on the 14 tunes (averages; [full per-song table](../../act
 
 | Input (14 tunes each) | Notes right (pitch + duration) | Pitch right | Key signature | Printed chord names read |
 |---|---:|---:|:-:|---:|
-| Staff, clean PNG | 92% | 94% | 14/14 | — |
-| Staff, PDF | 93% | 95% | 14/14 | — |
-| Staff, simulated phone/scanner capture | 92% | 93% | 14/14 | — |
-| Staff with chord names above | 93% | 95% | 14/14 | 165/167 |
-| Staff + guitar TAB | 92% | 94% | 14/14 | — |
+| Staff, clean PNG | 95% | 95% | 14/14 | — |
+| Staff, PDF | 95% | 97% | 14/14 | — |
+| Staff, simulated phone/scanner capture | 95% | 96% | 14/14 | — |
+| Staff with chord names above | 95% | 96% | 14/14 | 164/167 |
+| Voice staff over a piano part (melody from the voice only) | 83% | 91% | 12/14 | — |
+| Staff + guitar TAB | 96% | 98% | 14/14 | — |
 | Guitar TAB alone (no rhythm marks) | 46%* | 97% | — | — |
 | 简谱, template font (DejaVu Sans) | 93% | 99% | 14/14 (`1=` key) | — |
 | 简谱, other font (FreeSans) | 93% | 98% | 14/14 | — |
@@ -131,10 +132,11 @@ Results of the CI run on the 14 tunes (averages; [full per-song table](../../act
 
 Chord suggestions, share of beats that agree with the reference chords (same root and third):
 
-| Melody given to the chord engine | Easy | Normal | Difficult |
+| Music given to the chord engine | Easy | Normal | Difficult |
 |---|---:|---:|---:|
 | the true melody (engine alone) | 75% | 78% | 75% |
-| melody read from a clean staff image | 64% | 67% | 64% |
+| melody read from a clean staff image | 65% | 69% | 65% |
+| voice read from a song page, with its piano part as harmony | 78% | 81% | 80% |
 | staff image with chord names printed above | 88% | 89% | 89% |
 | chord sheet | 72% | 71% | 71% |
 
