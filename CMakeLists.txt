@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(ChordsMaker VERSION 1.0.0 LANGUAGES C)
+project(ChordsMaker VERSION 1.0.1 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -35,6 +35,9 @@ target_include_directories(sccore PUBLIC src third_party)
 if(NOT WIN32)
   target_link_libraries(sccore PUBLIC m)
 endif()
+set(THREADS_PREFER_PTHREAD_FLAG ON)
+find_package(Threads REQUIRED)
+target_link_libraries(sccore PUBLIC Threads::Threads)   # the window reads sheets on a worker thread
 
 # ---------------------------------------------------------------- PDFium (BSD-3/Apache-2.0)
 if(SC_PDF)

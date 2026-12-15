@@ -12,4 +12,6 @@ unsigned char *sc_read_file(const char *utf8_path, size_t *len);  /* NUL-termina
    in ../data, ../share/chords-maker, ./data and the folder given by CHORDSMAKER_DATA */
 void sc_init_paths(const char *argv0);
 int  sc_find_data(const char *name, char *out, size_t n);   /* 1 if found */
+/* run fn(arg) on a new detached thread; 1 on success */
+int sc_thread_run(int (*fn)(void *), void *arg);
 #endif

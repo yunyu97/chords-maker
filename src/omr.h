@@ -24,4 +24,7 @@ int  load_score_file(const char *path, int notation, Score *s, char *err, int er
 
 const char *notation_name(int n);
 
+/* progress of the current read, for a GUI status line: page being read (1-based) and page count */
+extern volatile int sc_progress_page, sc_progress_pages;
+
 #endif

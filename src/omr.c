@@ -7,6 +7,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <time.h>
+static double tnow(void) { return (double)clock() / CLOCKS_PER_SEC; }
+#define TMARK(name) do { if (getenv("SC_TIME")) { double _t = tnow(); fprintf(stderr, "  %-22s %6.3f s\n", name, _t - t_last); t_last = _t; } } while (0)
+static double t_last;
 
 static void upscale(PageImage *im, double f) {
     int w = (int)(im->w * f), h = (int)(im->h * f);
@@ -25,6 +29,23 @@ static void upscale(PageImage *im, double f) {
     free(im->px); im->px = o; im->w = w; im->h = h;
 }
 
+/* shrink by an area average (f < 1): large photos are read at a normal size */
+static void downscale(PageImage *im, double f) {
+    int w = (int)(im->w * f), h = (int)(im->h * f);
+    unsigned char *o = malloc((size_t)w * h);
+    double inv = 1.0 / f;
+    for (int y = 0; y < h; y++) {
+        int y0 = (int)(y * inv), y1 = (int)((y + 1) * inv); if (y1 > im->h) y1 = im->h; if (y1 <= y0) y1 = y0 + 1;
+        for (int x = 0; x < w; x++) {
+            int x0 = (int)(x * inv), x1 = (int)((x + 1) * inv); if (x1 > im->w) x1 = im->w; if (x1 <= x0) x1 = x0 + 1;
+            unsigned sum = 0, n = 0;
+            for (int yy = y0; yy < y1; yy++) for (int xx = x0; xx < x1; xx++) { sum += im->px[(size_t)yy * im->w + xx]; n++; }
+            o[(size_t)y * w + x] = (unsigned char)(sum / n);
+        }
+    }
+    free(im->px); im->px = o; im->w = w; im->h = h;
+}
+
 static void keep_page(Score *s, const PageImage *im) {
     if (s->npages >= 16) return;
     int i = s->npages++;
@@ -36,7 +57,10 @@ static void keep_page(Score *s, const PageImage *im) {
 /* tick of the event closest to x on a given staff, for placing chord symbols */
 typedef struct { int staff; double x; int tick; } EvTick;
 
+volatile int sc_progress_page, sc_progress_pages;
+
 int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
+    sc_progress_pages = npages;
     score_init(s);
     s->key_tonic = -1;
     EvList lists[256]; int nl = 0;
@@ -49,10 +73,16 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
     int all_jianpu = 1;
 
     for (int p = 0; p < npages; p++) {
+        sc_progress_page = p + 1;
         PageImage im = {pages[p].w, pages[p].h, malloc((size_t)pages[p].w * pages[p].h)};
         memcpy(im.px, pages[p].px, (size_t)im.w * im.h);
         double ang;
+        t_last = tnow();
+        /* very large photos: bring them near 300 dpi A4 width first (staves are re-checked below) */
+        if (im.w > 3600 && im.h > 1000) downscale(&im, 3000.0 / im.w);
+        if (getenv("SC_TIME")) fprintf(stderr, "page %d: %dx%d\n", p, im.w, im.h);
         Bin b = bin_from_image(&im, 1, &ang);
+        TMARK("binarise+deskew");
         Staff st[64];
         int ns = (notation == NOTATION_JIANPU || notation == NOTATION_CHORDS) ? 0 : find_staves(&b, st, 64);
         if (ns > 0) {
@@ -65,8 +95,18 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
                 upscale(&im, f);
                 b = bin_from_image(&im, 0, NULL);
                 ns = find_staves(&b, st, 64);
+                if (getenv("SC_TIME")) fprintf(stderr, "  upscaled x%.2f to %dx%d\n", f, im.w, im.h);
+            } else if (dmin > 28 && dmin < 1e8) {
+                /* a large photo: a staff space of about 21 pixels is plenty and much faster */
+                double f = 21.0 / dmin; if (f < 0.3) f = 0.3;
+                bin_free(&b);
+                downscale(&im, f);
+                b = bin_from_image(&im, 0, NULL);
+                ns = find_staves(&b, st, 64);
+                if (getenv("SC_TIME")) fprintf(stderr, "  downscaled x%.2f to %dx%d\n", f, im.w, im.h);
             }
         }
+        TMARK("staves (+upscale)");
         {
             /* noise specks: a few pixels at 300 dpi, scaled with the page size */
             double sc = im.w / 2480.0;
@@ -78,6 +118,7 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
             for (int k = 0; k < st[i].nlines; k++) fprintf(stderr, " %.0f", st[i].y[k]);
             fprintf(stderr, "\n");
         }
+        TMARK("despeckle");
         keep_page(s, &im);
         int page = s->npages - 1;
         if (ns == 0) {
@@ -92,13 +133,14 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
         all_jianpu = 0;
         Bin nb = bin_clone(&b);
         remove_staff_lines(&nb, st, ns);
+        TMARK("staff-line removal");
         Comp *c; int *labels;
         int nc = bin_components(&nb, &c, &labels);
         Comp *oc; int *olabels;
         int onc = bin_components(&b, &oc, &olabels);
         group_systems(&nb, c, nc, st, ns);
         Integral I = integral_make(&nb);
-        Bin closed = bin_close3(&b);   /* hollow noteheads are found in this one */
+        TMARK("components+integral");
         for (int i = 0; i < ns && nl < 256; i++) {
             /* in a system with a notation staff and a TAB staff, the TAB gives the pitches;
                with several notation staves (piano), the top one is the melody */
@@ -156,8 +198,8 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
             }
             nl++;
         }
+        TMARK("read staves");
         integral_free(&I);
-        bin_free(&closed);
         free(c); free(labels); free(oc); free(olabels);
         bin_free(&nb); bin_free(&b); free(im.px);
     }

@@ -22,6 +22,7 @@ int load_score_file(const char *path, int notation, Score *s, char *err, int err
         if (!abc_read_file(path, s)) { snprintf(err, errlen, "could not read ABC"); return 0; }
         return 1;
     }
+    sc_progress_page = 0; sc_progress_pages = 0;
     PageImage pages[16];
     int n = image_load_pages(path, pages, 16, 300, err, errlen);
     if (n <= 0) return 0;

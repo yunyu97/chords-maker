@@ -19,6 +19,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <time.h>
+static double g_t0;
+static void TM(const char *what) { if (getenv("SC_TIME")) { double t = GetTime(); fprintf(stderr, "[gui] %-28s %6.3f s\n", what, t - g_t0); g_t0 = t; } }
 
 #define RATE 44100
 #define CHUNK 2048
@@ -86,29 +89,61 @@ static void analyse(void) {
 
 static void stop(void) { app.playing = 0; if (app.audio_ok) StopAudioStream(app.stream); }
 
+/* Reading runs on a worker thread so the window stays responsive. */
+typedef struct { char path[1024]; int notation; Score s; int ok; char err[512]; volatile int done; } LoadJob;
+static LoadJob job;
+static int loading;
+
+static int load_worker(void *arg) {
+    LoadJob *j = arg;
+    j->ok = load_score_file(j->path, j->notation, &j->s, j->err, sizeof j->err);
+    j->done = 1;
+    return 0;
+}
+
 static void open_file(const char *path) {
+    if (loading) return;
     stop();
     if (app.loaded) { score_free(&app.s); app.loaded = 0; }
     unload_pages();
     snprintf(app.path, sizeof app.path, "%s", path);
-    snprintf(app.status, sizeof app.status, "Reading %s ...", GetFileName(path));
-    BeginDrawing(); ClearBackground(BG); text(app.status, 20, 80, 22, INK); EndDrawing();
-    char err[512] = "";
-    if (!load_score_file(path, app.notation, &app.s, err, sizeof err)) {
-        snprintf(app.status, sizeof app.status, "Could not read %s: %s", GetFileName(path), err);
+    memset(&job, 0, sizeof job);
+    snprintf(job.path, sizeof job.path, "%s", path);
+    job.notation = app.notation;
+    loading = 1;
+    if (!sc_thread_run(load_worker, &job)) load_worker(&job);   /* no thread: read here */
+}
+
+/* called every frame: shows progress, and installs the score once the worker is done */
+static void poll_loading(void) {
+    if (!loading) return;
+    if (!job.done) {
+        static const char *spin[4] = {"", ".", "..", "..."};
+        int k = (int)(GetTime() * 3) % 4;
+        if (sc_progress_pages > 1) snprintf(app.status, sizeof app.status, "Reading %s: page %d of %d%s", GetFileName(job.path), sc_progress_page, sc_progress_pages, spin[k]);
+        else snprintf(app.status, sizeof app.status, "Reading %s%s", GetFileName(job.path), spin[k]);
         return;
     }
+    loading = 0;
+    TM("load_score_file");
+    if (!job.ok) {
+        snprintf(app.status, sizeof app.status, "Could not read %s: %s", GetFileName(job.path), job.err);
+        return;
+    }
+    app.s = job.s;
     app.loaded = 1;
     app.transpose = 0;
     analyse();
+    TM("chords (3 levels)");
     for (int i = 0; i < app.s.npages && i < 16; i++) {
         Image im = {app.s.page_pix[i], app.s.page_w[i], app.s.page_h[i], 1, PIXELFORMAT_UNCOMPRESSED_GRAYSCALE};
         app.pages[app.npages++] = LoadTextureFromImage(im);
         SetTextureFilter(app.pages[i], TEXTURE_FILTER_BILINEAR);
     }
+    TM("page textures");
     app.scroll = 0;
     int nn = 0; for (int i = 0; i < app.s.nnotes; i++) if (app.s.notes[i].npitch) nn++;
-    snprintf(app.status, sizeof app.status, "%s: %d notes, %d measures, %d chord symbols%s", GetFileName(path), nn, app.s.nmeasures, app.s.nchords,
+    snprintf(app.status, sizeof app.status, "%s: %d notes, %d measures, %d chord symbols%s", GetFileName(job.path), nn, app.s.nmeasures, app.s.nchords,
              app.s.warnings[0] ? "  (some measures look wrong: see the warnings)" : "");
 }
 
@@ -163,7 +198,7 @@ static void draw_page_view(Rectangle area) {
             float sc = fminf(area.width * 0.6f / app.logo.width, area.height * 0.6f / app.logo.height);
             DrawTextureEx(app.logo, (Vector2){area.x + (area.width - app.logo.width * sc) / 2, area.y + 30}, 0, sc, WHITE);
         }
-        const char *m = "Open or drop a score: image, PDF or ABC (staff notation, guitar TAB, jianpu or a chord sheet)";
+        const char *m = loading ? app.status : "Open or drop a score: image, PDF or ABC (staff notation, guitar TAB, jianpu or a chord sheet)";
         text(m, area.x + (area.width - text_w(m, 20)) / 2, area.y + area.height - 80, 20, INK);
         return;
     }
@@ -300,6 +335,7 @@ int main(int argc, char **argv) {
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_WINDOW_HIGHDPI | (shot ? FLAG_WINDOW_HIDDEN : 0));
     SetTraceLogLevel(LOG_WARNING);
     InitWindow(1440, 880, "Chords Maker");
+    g_t0 = GetTime(); TM("InitWindow");
     SetTargetFPS(60);
     char path[1100];
     if (sc_find_data("logo.png", path, sizeof path)) {
@@ -317,6 +353,7 @@ int main(int argc, char **argv) {
         app.font = LoadFontEx(path, 40, NULL, 0);
         if (app.font.texture.id) { app.have_font = 1; SetTextureFilter(app.font.texture, TEXTURE_FILTER_BILINEAR); }
     }
+    TM("logo + font");
     if (!guitar_load_default(&app.db, argv[0])) snprintf(app.status, sizeof app.status, "chord database not found (data/chords-db-guitar.json)");
     if (!shot) {
         InitAudioDevice();
@@ -326,7 +363,9 @@ int main(int argc, char **argv) {
             app.stream = LoadAudioStream(RATE, 32, 2);
         }
     }
+    TM("chord db + audio");
     app.pl = player_create(NULL, argv[0], RATE);
+    TM("player (SoundFont)");
     if (!app.status[0]) snprintf(app.status, sizeof app.status, "Ready. Playback voice: %s", player_voice_name(app.pl));
     if (file) open_file(file);
 
@@ -337,6 +376,7 @@ int main(int argc, char **argv) {
             if (fl.count) open_file(fl.paths[0]);
             UnloadDroppedFiles(fl);
         }
+        poll_loading();
         feed_audio();
         int W = GetScreenWidth(), H = GetScreenHeight();
         BeginDrawing();
@@ -386,13 +426,15 @@ int main(int argc, char **argv) {
         DrawRectangle(0, H - 28, W, 28, PANEL);
         text(app.status, 10, H - 24, 17, INK);
         EndDrawing();
-        if (shot && ++frames >= 3) {
+        if (frames < 3 && !loading) TM("frame");
+        if (shot && !loading && ++frames >= 3) {
             Image im = LoadImageFromScreen();
             ExportImage(im, shot);
             UnloadImage(im);
             break;
         }
     }
+    while (loading && !job.done) WaitTime(0.05);   /* do not exit under a running reader */
     stop();
     if (app.audio_ok) { UnloadAudioStream(app.stream); CloseAudioDevice(); }
     player_destroy(app.pl);

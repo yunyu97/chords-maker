@@ -56,3 +56,26 @@ int sc_find_data(const char *name, char *out, size_t n) {
     for (int i = 0; rel[i]; i++) { snprintf(out, n, "%s%s", rel[i], name); if (exists(out)) return 1; }
     return 0;
 }
+
+/* ---- a detached worker thread (Win32 or POSIX) */
+typedef struct { int (*fn)(void *); void *arg; } ScThreadStart;
+#ifdef _WIN32
+static DWORD WINAPI sc_thread_main(LPVOID p) { ScThreadStart t = *(ScThreadStart *)p; free(p); return (DWORD)t.fn(t.arg); }
+int sc_thread_run(int (*fn)(void *), void *arg) {
+    ScThreadStart *t = malloc(sizeof *t); t->fn = fn; t->arg = arg;
+    HANDLE h = CreateThread(NULL, 0, sc_thread_main, t, 0, NULL);
+    if (!h) { free(t); return 0; }
+    CloseHandle(h);
+    return 1;
+}
+#else
+#include <pthread.h>
+static void *sc_thread_main(void *p) { ScThreadStart t = *(ScThreadStart *)p; free(p); t.fn(t.arg); return NULL; }
+int sc_thread_run(int (*fn)(void *), void *arg) {
+    ScThreadStart *t = malloc(sizeof *t); t->fn = fn; t->arg = arg;
+    pthread_t th;
+    if (pthread_create(&th, NULL, sc_thread_main, t)) { free(t); return 0; }
+    pthread_detach(th);
+    return 1;
+}
+#endif
