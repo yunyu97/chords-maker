@@ -75,6 +75,28 @@ static char g_caption[200];
 static int g_demo_hover = -1;       /* point at the n-th chord name on the page */
 static char g_rec_dir[600];
 
+/* demo: named areas of the window (buttons by their label, panels by name), refreshed each frame */
+typedef struct { char name[32]; Rectangle r; } Region;
+static Region g_reg[64]; static int g_nreg;
+static void reg(const char *name, Rectangle r) {
+    for (int i = 0; i < g_nreg; i++) if (!strcmp(g_reg[i].name, name)) { g_reg[i].r = r; return; }
+    if (g_nreg < 64) { snprintf(g_reg[g_nreg].name, sizeof g_reg[0].name, "%s", name); g_reg[g_nreg++].r = r; }
+}
+static int region(const char *name, Rectangle *r) {
+    for (int i = 0; i < g_nreg; i++) if (!strcmp(g_reg[i].name, name)) { *r = g_reg[i].r; return 1; }
+    return 0;
+}
+/* demo: the pointer glides to a target and may click it */
+static Vector2 g_cur = {720, 600}, g_from, g_to;
+static double g_mt0 = -1, g_mdur;
+static char g_click_target[32], g_fire[32];   /* g_fire: the button clicked this frame */
+static double g_ripple_t = -10; static Vector2 g_ripple_at;
+static char g_hl[32]; static double g_hl_until;
+static char g_card[400]; static double g_card_t0 = -10, g_card_t1 = 1e9;
+static char g_demo_file[300];
+static Texture2D g_png; static int g_have_png; static double g_png_until;
+static double g_save_secs = 4;
+
 /* the mouse, or a fixed point for screenshots (--mouse X Y) */
 static int g_mouse_fixed; static Vector2 g_mouse_at;
 static Vector2 mouse_pos(void) { return g_mouse_fixed ? g_mouse_at : GetMousePosition(); }
@@ -89,7 +111,9 @@ static float text_w(const char *t, float size) {
 
 static int button(const char *label, float x, float y, float w, float h, int active) {
     Rectangle r = {x, y, w, h};
+    reg(label, r);
     int hover = CheckCollisionPointRec(mouse_pos(), r);
+    if (g_rec && g_fire[0] && !strcmp(g_fire, label)) { g_fire[0] = 0; return 1; }   /* demo click */
     Color fill = active ? ACCENT : hover ? WOOD : (Color){255, 250, 235, 255};
     DrawRectangleRounded(r, 0.25f, 6, fill);
     DrawRectangleRoundedLinesEx(r, 0.25f, 6, 1.0f, INK);
@@ -237,6 +261,7 @@ static void draw_diagram(const Voicing *v, const char *name, float x, float y, f
 }
 
 static void draw_page_view(Rectangle area) {
+    reg("page", area);
     DrawRectangleRec(area, (Color){252, 250, 244, 255});
     if (!app.loaded) {
         if (app.have_logo) {
@@ -293,7 +318,8 @@ static void draw_page_view(Rectangle area) {
                 text(lab[k].name, lx, ly, fs, (Color){160, 10, 30, 255});
                 if (over) { app.hover_slot = lab[k].slot; app.hover_at = (Vector2){lx, ly + fs + 4}; }
                 if (g_demo_hover >= 0 && k == g_demo_hover && ly > area.y + 20 && ly < area.y + area.height - 60) {   /* demo: point at this chord */
-                    g_mouse_fixed = 1; g_mouse_at = (Vector2){lx + tw / 2, ly + fs / 2};
+                    Vector2 t = {lx + tw / 2, ly + fs / 2};
+                    if (fabsf(t.x - g_to.x) > 1 || fabsf(t.y - g_to.y) > 1) { g_from = g_cur; g_to = t; g_mt0 = g_vt; g_mdur = 0.7; }
                 }
             }
         }
@@ -338,6 +364,7 @@ static void draw_side(Rectangle area) {
     }
     text(line, x, y, 18, INK); y += 24;
     const Suggestion *g = &app.sg[app.level];
+    reg("levelinfo", (Rectangle){x - 6, y - 4, area.width - 16, 26});
     if (g->capo) { snprintf(line, sizeof line, "Capo on fret %d (shapes shown; sounding chord in brackets)", g->capo); text(line, x, y, 17, ACCENT); }
     else text(app.level == LEVEL_EASY ? "Open chords only" : app.level == LEVEL_NORMAL ? "Barre chords allowed" : "Best-matching chords", x, y, 17, ACCENT);
     y += 26;
@@ -345,6 +372,7 @@ static void draw_side(Rectangle area) {
         /* how the guitar strums: the pattern of one measure, the stroke being played lit */
         StrumPattern pat;
         strum_pattern(&app.s, app.strum_kind, &pat);
+        reg("strum", (Rectangle){x - 6, y, area.width - 16, 46});
         text("Strum", x, y + 14, 17, INK);
         char bl[48]; snprintf(bl, sizeof bl, "%s", pat.name);
         if (button(bl, x + 54, y + 6, 96, 32, 0)) {
@@ -387,6 +415,8 @@ static void draw_side(Rectangle area) {
         }
         y += 48;
     }
+    reg("chart", (Rectangle){x - 6, y - 4, area.width - 16, area.y + area.height * 0.55f - y + 34});
+    reg("info", (Rectangle){x - 6, area.y + 36, area.width - 16, 26});
     /* chord chart: 4 measures per row */
     int fl = key_prefers_flats(&app.s);
     float cw = (area.width - 28) / 4.0f, ch = 30;
@@ -410,6 +440,7 @@ static void draw_side(Rectangle area) {
         if (!cell[0]) strcpy(cell, "-");
         text(cell, cx + 6, cy + 5, 17, INK);
     }
+    reg("diagrams", (Rectangle){x - 6, area.y + area.height * 0.55f + 30, area.width - 16, area.height * 0.45f - 34});
     /* diagrams of the chords used */
     float dy = chart_bottom + 40;
     ScChord uniq[24]; int vi[24], nu = 0;
@@ -554,15 +585,46 @@ int main(int argc, char **argv) {
             else if (!strcmp(d->act, "level")) { app.level = !strcmp(d->arg, "normal") ? LEVEL_NORMAL : !strcmp(d->arg, "difficult") ? LEVEL_HARD : LEVEL_EASY; if (app.playing) { double t = player_time(app.pl); start_playback(); player_seek(app.pl, t); } }
             else if (!strcmp(d->act, "strum")) { app.strum_kind = !strcmp(d->arg, "folk") ? STRUM_FOLK : !strcmp(d->arg, "eighths") ? STRUM_EIGHTHS : STRUM_BEATS; if (app.playing) { double t = player_time(app.pl); start_playback(); player_seek(app.pl, t); } }
             else if (!strcmp(d->act, "point")) g_demo_hover = atoi(d->arg);
+            else if (!strcmp(d->act, "click") || !strcmp(d->act, "move") || !strcmp(d->act, "openclick") || !strcmp(d->act, "saveclick")) {
+                /* glide the pointer to a button or area, then (click*) press it */
+                const char *target = d->arg;
+                if (!strcmp(d->act, "openclick")) { snprintf(g_demo_file, sizeof g_demo_file, "%s", d->arg); target = "Open..."; }
+                if (!strcmp(d->act, "saveclick")) { g_save_secs = atof(d->arg) > 0 ? atof(d->arg) : 4; target = "Save as..."; }
+                Rectangle r;
+                if (region(target, &r)) {
+                    g_from = g_cur; g_to = (Vector2){r.x + r.width * 0.55f, r.y + r.height * 0.6f}; g_mt0 = g_vt; g_mdur = 0.7;
+                    snprintf(g_click_target, sizeof g_click_target, "%s", strcmp(d->act, "move") ? target : "");
+                    g_demo_hover = -1;
+                }
+            }
+            else if (!strcmp(d->act, "hl")) {
+                char nm[32]; double secs = 2.5;
+                if (sscanf(d->arg, "%31s %lf", nm, &secs) >= 1) { snprintf(g_hl, sizeof g_hl, "%s", nm); g_hl_until = g_vt + secs; }
+            }
+            else if (!strcmp(d->act, "card")) { snprintf(g_card, sizeof g_card, "%s", d->arg); g_card_t0 = g_vt; g_card_t1 = 1e9; }
+            else if (!strcmp(d->act, "nocard")) g_card_t1 = g_vt;
             else if (!strcmp(d->act, "nopoint")) { g_demo_hover = -1; g_mouse_at = (Vector2){-100, -100}; }
             else if (!strcmp(d->act, "caption")) snprintf(g_caption, sizeof g_caption, "%s", d->arg);
             else if (!strcmp(d->act, "end")) g_vt = 1e9;
         }
         if (g_rec && g_vt >= 1e8) break;
+        if (g_rec) {
+            if (g_mt0 >= 0) {
+                double f = (g_vt - g_mt0) / g_mdur; if (f > 1) f = 1;
+                double e = f * f * (3 - 2 * f);
+                g_cur = (Vector2){g_from.x + (float)e * (g_to.x - g_from.x), g_from.y + (float)e * (g_to.y - g_from.y)};
+                if (f >= 1) {
+                    g_mt0 = -1;
+                    if (g_click_target[0]) { snprintf(g_fire, sizeof g_fire, "%s", g_click_target); g_click_target[0] = 0; g_ripple_t = g_vt; g_ripple_at = g_cur; }
+                }
+            }
+            g_mouse_fixed = 1; g_mouse_at = g_cur;
+        }
         poll_loading();
         feed_audio();
         int W = GetScreenWidth(), H = GetScreenHeight();
         if (mouse_x >= 0) { g_mouse_fixed = 1; g_mouse_at = (Vector2){(float)mouse_x, (float)mouse_y}; }   /* --mouse: for screenshots */
+        if (g_rec) g_nreg = 0;
         BeginDrawing();
         ClearBackground(BG);
         /* toolbar */
@@ -570,9 +632,12 @@ int main(int argc, char **argv) {
         float bx = 10;
         if (app.have_logo) { DrawTextureEx(app.logo, (Vector2){bx, 4}, 0, 46.0f / app.logo.height, WHITE); bx += 58; }
         if (button("Open...", bx, 10, 90, 34, 0)) {
-            const char *pats[] = {"*.png", "*.jpg", "*.jpeg", "*.bmp", "*.pdf", "*.abc"};
-            const char *f = tinyfd_openFileDialog("Open a score", "", 6, pats, "Scores (images, PDF, ABC)", 0);
-            if (f) open_file(f);
+            if (g_rec) { if (g_demo_file[0]) open_file(g_demo_file); }   /* demo: the script's file, no dialog */
+            else {
+                const char *pats[] = {"*.png", "*.jpg", "*.jpeg", "*.bmp", "*.pdf", "*.abc"};
+                const char *f = tinyfd_openFileDialog("Open a score", "", 6, pats, "Scores (images, PDF, ABC)", 0);
+                if (f) open_file(f);
+            }
         }
         bx += 100;
         if (button(app.playing ? "Stop" : "Play", bx, 10, 80, 34, app.playing)) { if (app.playing) stop(); else start_playback(); }
@@ -621,7 +686,17 @@ int main(int argc, char **argv) {
         }
         float ex = W - 110.0f;
         if (ex < bx) ex = bx;
-        if (button("Save as...", ex, 10, 100, 34, 0)) save_dialog(NULL, NULL);
+        if (button("Save as...", ex, 10, 100, 34, 0)) {
+            if (g_rec && app.loaded) {
+                /* demo: save the page with its chords as PNG and show it */
+                char pp[700]; snprintf(pp, sizeof pp, "%s/sheet.png", g_rec_dir);
+                if (sheet_png_write(&app.s, &app.sg[app.level], &app.db, pp) > 0) {
+                    if (g_have_png) UnloadTexture(g_png);
+                    g_png = LoadTexture(pp); g_have_png = g_png.id != 0; g_png_until = g_vt + g_save_secs;
+                    snprintf(app.status, sizeof app.status, "Saved %s.png (the page with its chords and a chord chart)", app.s.title);
+                }
+            } else save_dialog(NULL, NULL);
+        }
         /* panes */
         float side = W * 0.38f; if (side < 420) side = 420;
         draw_page_view((Rectangle){0, 56, W - side, H - 56 - 28});
@@ -660,14 +735,81 @@ int main(int argc, char **argv) {
             /* read the page again in other ways, for notes that were missed */
             if (button("Rescan", W - 96.0f, H - 27.0f, 88, 26, 0)) { stop(); open_file_ex(app.path, 1); }
         }
-        if (g_rec && g_caption[0]) {
-            /* demo caption over the bottom of the page */
-            float fs = 30, tw = text_w(g_caption, fs);
-            Rectangle r = {(W - tw) / 2 - 24, H - 28 - 72, tw + 48, fs + 24};
-            DrawRectangleRounded(r, 0.3f, 8, Fade((Color){40, 34, 28, 255}, 0.86f));
-            text(g_caption, (W - tw) / 2, r.y + 12, fs, (Color){255, 246, 214, 255});
+        if (g_rec) {
+            if (g_hl[0] && g_vt < g_hl_until) {
+                /* highlight: a pulsing outline around an area being explained */
+                Rectangle r;
+                if (region(g_hl, &r)) {
+                    float pulse = 0.55f + 0.45f * sinf((float)(g_vt * 6.0));
+                    Rectangle o = {r.x - 6, r.y - 6, r.width + 12, r.height + 12};
+                    DrawRectangleRounded(o, 0.12f, 8, Fade(HILITE, 0.10f + 0.08f * pulse));
+                    DrawRectangleRoundedLinesEx(o, 0.12f, 8, 4.0f, Fade(HILITE, 0.6f + 0.4f * pulse));
+                }
+            }
+            if (g_have_png && g_vt < g_png_until) {
+                /* the saved PNG, shown over the window */
+                DrawRectangle(0, 0, W, H, Fade(BLACK, 0.55f));
+                float sc = fminf((W * 0.86f) / g_png.width, (H * 0.80f) / g_png.height);
+                float pw = g_png.width * sc, ph = g_png.height * sc, px = (W - pw) / 2, py = 30;
+                /* show the top of the page (the chord chart and the first lines) large */
+                float sc2 = (W * 0.62f) / g_png.width; if (sc2 > sc) { sc = sc2; pw = g_png.width * sc; px = (W - pw) / 2; ph = fminf(g_png.height * sc, H * 0.80f); }
+                DrawRectangle((int)px - 4, (int)py - 4, (int)pw + 8, (int)ph + 8, (Color){255, 252, 240, 255});
+                BeginScissorMode((int)px, (int)py, (int)pw, (int)ph);
+                DrawTextureEx(g_png, (Vector2){px, py}, 0, sc, WHITE);
+                EndScissorMode();
+                DrawRectangleLinesEx((Rectangle){px - 4, py - 4, pw + 8, ph + 8}, 2, INK);
+            }
+            if (g_caption[0] && !(g_card[0] && g_vt < g_card_t1 + 0.35)) {
+                float fs = 30, tw = text_w(g_caption, fs);
+                Rectangle r = {(W - tw) / 2 - 24, H - 28 - 72, tw + 48, fs + 24};
+                DrawRectangleRounded(r, 0.3f, 8, Fade((Color){40, 34, 28, 255}, 0.88f));
+                text(g_caption, (W - tw) / 2, r.y + 12, fs, (Color){255, 246, 214, 255});
+            }
+            if (g_card[0] && g_vt >= g_card_t0 && g_vt < g_card_t1 + 0.35) {
+                /* title card: "Title|line|line|..." */
+                float a = (float)fminf(1.0, (g_vt - g_card_t0) / 0.35);
+                if (g_vt > g_card_t1) a = (float)fmax(0.0, 1.0 - (g_vt - g_card_t1) / 0.35);
+                DrawRectangle(0, 0, W, H, Fade(BG, a));
+                char buf[400]; snprintf(buf, sizeof buf, "%s", g_card);
+                char *parts[12]; int np = 0;
+                for (char *p = strtok(buf, "|"); p && np < 12; p = strtok(NULL, "|")) parts[np++] = p;
+                float y = H * 0.18f;
+                if (app.have_logo) {
+                    float lh = 150, sc = lh / app.logo.height;
+                    DrawTextureEx(app.logo, (Vector2){(W - app.logo.width * sc) / 2, y}, 0, sc, Fade(WHITE, a));
+                    y += lh + 26;
+                }
+                if (np > 0) { float fs = 54, tw = text_w(parts[0], fs); text(parts[0], (W - tw) / 2, y, fs, Fade(ACCENT, a)); y += fs + 22; }
+                for (int i = 1; i < np; i++) {
+                    float fs = 28, tw = text_w(parts[i], fs);
+                    int bullet = parts[i][0] == '*';
+                    const char *t = bullet ? parts[i] + 1 : parts[i];
+                    tw = text_w(t, fs);
+                    if (bullet) {
+                        float bx2 = (W - tw) / 2 - 22;
+                        DrawCircle((int)bx2, (int)(y + fs * 0.55f), 6, Fade(ACCENT, a));
+                    }
+                    text(t, (W - tw) / 2, y, fs, Fade(INK, a));
+                    y += fs + 16;
+                }
+            }
+            /* the pointer, and a ripple where it clicks */
+            if (g_vt - g_ripple_t < 0.45) {
+                float f = (float)((g_vt - g_ripple_t) / 0.45);
+                DrawCircleLines((int)g_ripple_at.x, (int)g_ripple_at.y, 8 + 26 * f, Fade(ACCENT, 1 - f));
+                DrawCircleLines((int)g_ripple_at.x, (int)g_ripple_at.y, 7 + 26 * f, Fade(ACCENT, 1 - f));
+            }
+            if (!(g_card[0] && g_vt < g_card_t1)) {
+                Vector2 p = g_cur;
+                Vector2 a1 = p, a2 = {p.x, p.y + 26}, a3 = {p.x + 18, p.y + 19};
+                Vector2 o1 = {p.x - 2, p.y - 3}, o2 = {p.x - 2, p.y + 30}, o3 = {p.x + 23, p.y + 21};
+                DrawTriangle(o1, o2, o3, WHITE);
+                DrawTriangle(a1, a2, a3, (Color){30, 26, 22, 255});
+                DrawLineEx((Vector2){p.x + 6, p.y + 20}, (Vector2){p.x + 11, p.y + 31}, 4, (Color){30, 26, 22, 255});
+            }
         }
         EndDrawing();
+        g_fire[0] = 0;
         if (g_rec) {
             Image im = LoadImageFromScreen();
             ImageFormat(&im, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);

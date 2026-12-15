@@ -1,28 +1,37 @@
 # Chords Maker demo tour, played by `chords-maker --record demo/demo.txt OUTDIR` (see .github/workflows/demo.yml).
-# time(s)  action  argument
-0.0   caption Chords Maker: sheet music in, guitar chords out
-2.5   open    examples/amazing-grace-scan.jpg
-2.6   caption Open a photo or a scan of sheet music
-5.0   caption Easy level: open chords only, with a capo when it helps
-5.2   play
-11.0  caption The melody plays on piano, the chords on guitar
-16.0  level   normal
-16.1  caption Normal level: barre chords allowed
-21.0  stop
-21.1  point   2
-21.2  caption Point at a chord name to see how to play it
-25.0  nopoint
-25.1  open    demo/ode-jianpu.png
-25.2  caption Numbered notation (jianpu) works too
-27.5  strum   folk
-27.6  caption Pick a strum pattern: Folk, down down-up up-down-up
-28.0  play
-35.0  caption It follows repeats and 1st/2nd endings
-43.0  stop
-43.1  open    examples/greensleeves-staff-tab.png
-43.2  level   difficult
-43.3  caption Guitar TAB and staff, 6/8 time; Difficult: best-matching chords
-44.5  play
-55.0  stop
-55.1  caption Free and open source: github.com/yunyu97/chords-maker
+# Actions: card Title|line|*bullet (nocard), caption TEXT, openclick FILE, click BUTTON, move AREA,
+# saveclick SECONDS, hl AREA SECONDS, point N (the n-th chord name on the page), nopoint,
+# play, stop, level L, strum S, end. Areas: page, info, levelinfo, strum, chart, diagrams.
+0.0   card    Chords Maker|Sheet music in, guitar chords out|Free for Windows, macOS and Linux
+3.2   nocard
+3.3   caption 1. Open a photo, a scan or a PDF of a song
+3.6   openclick examples/amazing-grace-scan.jpg
+5.6   caption It reads the melody and writes guitar chords on the page
+5.8   hl      page 2.6
+8.6   caption 2. Press Play: the melody on piano, the chords on guitar
+8.8   click   Play
+13.4  caption 3. Easy: open chords only, with a capo when it helps
+13.5  hl      levelinfo 2.8
+16.6  caption Normal allows barre chords; Difficult picks the best match
+16.8  click   Normal
+20.6  click   Stop
+21.2  caption 4. Point at a chord to see how to play it
+21.4  point   2
+24.8  nopoint
+24.9  caption 5. See the strumming, and pick a pattern
+25.0  hl      strum 4.6
+25.6  click   Beats
+26.6  click   Play
+30.0  click   Stop
+30.4  caption 6. Save the page with its chords and a chord chart
+30.6  saveclick 4.2
+35.4  caption Reads numbered notation (jianpu) too, with its repeats
+35.6  openclick demo/ode-jianpu.png
+37.4  hl      info 2.6
+37.6  click   Play
+43.6  caption ...and guitar TAB with staff notation
+43.8  openclick examples/greensleeves-staff-tab.png
+45.8  click   Play
+51.6  click   Stop
+52.0  card    Chords Maker|*Photos, scans, PDFs: staff, TAB, jianpu, chord sheets|*Easy, Normal and Difficult chords, with a capo|*Plays repeats, endings, D.C. and D.S. in order|*Save as MIDI, MusicXML, WAV, or the page with chords|Free and open source: github.com/yunyu97/chords-maker
 60.0  end
