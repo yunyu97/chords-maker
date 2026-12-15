@@ -38,6 +38,8 @@ void score_init(Score *s) {
 
 void score_free(Score *s) {
     free(s->notes); free(s->chords); free(s->mstart); free(s->acc);
+    for (int i = 0; i < s->nplines; i++) { free(s->plines[i].x); free(s->plines[i].t); }
+    free(s->plines);
     for (int i = 0; i < s->npages; i++) free(s->page_pix[i]);
     memset(s, 0, sizeof *s);
 }
@@ -62,6 +64,33 @@ Note *score_add_acc(Score *s) {
     memset(n, 0, sizeof *n);
     n->box.page = -1;
     return n;
+}
+
+void score_add_playline(Score *s, int page, float y0, float y1, float d, const float *x, const int *t, int n) {
+    if (n < 2) return;
+    s->plines = realloc(s->plines, sizeof(PlayLine) * (s->nplines + 1));
+    PlayLine *l = &s->plines[s->nplines++];
+    l->page = page; l->y0 = y0; l->y1 = y1; l->d = d; l->n = n;
+    l->x = malloc(sizeof(float) * n); l->t = malloc(sizeof(int) * n);
+    memcpy(l->x, x, sizeof(float) * n); memcpy(l->t, t, sizeof(int) * n);
+}
+
+int score_playline_at(const Score *s, int tick, float *x) {
+    int best = -1;
+    for (int i = 0; i < s->nplines; i++) {
+        const PlayLine *l = &s->plines[i];
+        if (tick >= l->t[0] && tick <= l->t[l->n - 1] && (best < 0 || l->t[0] >= s->plines[best].t[0])) best = i;
+    }
+    if (best < 0) return -1;
+    const PlayLine *l = &s->plines[best];
+    for (int k = 0; k + 1 < l->n; k++)
+        if (tick >= l->t[k] && tick <= l->t[k + 1]) {
+            float f = l->t[k + 1] > l->t[k] ? (float)(tick - l->t[k]) / (l->t[k + 1] - l->t[k]) : 0;
+            *x = l->x[k] + f * (l->x[k + 1] - l->x[k]);
+            return best;
+        }
+    *x = l->x[l->n - 1];
+    return best;
 }
 
 ChordSym *score_add_chord(Score *s) {

@@ -235,7 +235,25 @@ int jianpu_read_page(const Bin *b, int page, Score *s) {
     /* ties between equal notes: thin arcs above the row */
     StaffHeader hdr = {fifths_of_major(tonic), 1, ts_num ? ts_num : 4, ts_den ? ts_den : 4, ts_num > 0};
     s->src = SRC_JIANPU;
-    events_to_score(s, &ev, 1, &hdr, NULL, NULL);
+    Anchor *anc = NULL; int nanc = 0;
+    events_to_score(s, &ev, 1, &hdr, &anc, &nanc);
+    /* play lines, one per row: the anchors come row after row, x jumps back at a new row */
+    {
+        float *px = malloc(sizeof(float) * (nanc + 1)); int *pt = malloc(sizeof(int) * (nanc + 1));
+        int np = 0, row = 0;
+        double rows[256]; int nr = 0;
+        for (int r = 0; r < nrow; r++) if (rown[r] >= 4 && nr < 256) rows[nr++] = rowy[r];
+        for (int k = 0; k <= nanc; k++) {
+            if (k == nanc || (np > 0 && anc[k].x < px[np - 1] - b->w * 0.3)) {
+                if (row < nr) score_add_playline(s, page, (float)(rows[row] - 1.7 * hd), (float)(rows[row] + 1.7 * hd), (float)hd, px, pt, np);
+                row++; np = 0;
+                if (k == nanc) break;
+            }
+            if (np > 0 && anc[k].x < px[np - 1]) continue;
+            px[np] = (float)anc[k].x; pt[np] = anc[k].tick; np++;
+        }
+        free(px); free(pt); free(anc);
+    }
     if (have_key) { s->key_fifths = fifths_of_major(tonic); }
     /* chord names above the rows */
     for (int r = 0; r < nrow; r++) {

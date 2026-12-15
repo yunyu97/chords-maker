@@ -83,6 +83,7 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
     EvList lists[256]; int nl = 0;
     memset(lists, 0, sizeof lists);
     static EvList acl[256]; int acl_of[256], nacl = 0;   /* accompaniment staves and their melody staff */
+    int lpage[256]; float ly0[256], ly1[256], ld[256];   /* page area of each melody staff's system */
     StaffHeader hdr = {0, 0, 4, 4, 0};
     int any_staff = 0, any_tab = 0;
     /* chord symbols found above staves, kept with their staff list index and x */
@@ -179,7 +180,9 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
                         if (best >= 0) { e->npitch = tab.e[best].npitch; memcpy(e->pitch, tab.e[best].pitch, sizeof e->pitch); }
                     }
                     free(tab.e);
+                    ly1[nl - 1] = (float)(st[i].y[5] + st[i].d);
                 } else {
+                    lpage[nl] = page; ly0[nl] = (float)(st[i].y[0] - st[i].d); ly1[nl] = (float)(st[i].y[5] + st[i].d); ld[nl] = (float)st[i].d;
                     lists[nl++] = tab;
                 }
                 continue;
@@ -212,6 +215,7 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
                 }
                 if (getenv("SC_TIME")) fprintf(stderr, "    piano staff %.3f s\n", tnow() - ta0);
                 acl_of[nacl++] = nl - 1;
+                ly1[nl - 1] = (float)(st[i].y[st[i].nlines - 1] + st[i].d);   /* the system reaches down to here */
                 continue;
             }
             double tr0 = tnow();
@@ -229,6 +233,7 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
                 syms[nsym].box.w = words[k].x1 - words[k].x0 + 1; syms[nsym].box.h = words[k].y1 - words[k].y0 + 1;
                 nsym++;
             }
+            lpage[nl] = page; ly0[nl] = (float)(st[i].y[0] - st[i].d); ly1[nl] = (float)(st[i].y[4] + st[i].d); ld[nl] = (float)st[i].d;
             nl++;
         }
         TMARK("read staves");
@@ -263,6 +268,21 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
                 for (int k = 0; k < e->npitch; k++) n->pitch[k] = e->pitch[k];
             }
             free(acl[a2].e);
+        }
+        /* play lines: each melody staff's system with its time -> x map */
+        for (int l = 0; l < nl; l++) {
+            float *px = malloc(sizeof(float) * (nanc + 1)); int *pt = malloc(sizeof(int) * (nanc + 1)); int np = 0;
+            for (int k = 0; k < nanc; k++) if (anc[k].staff == l) { px[np] = (float)anc[k].x; pt[np] = anc[k].tick; np++; }
+            /* time order, keeping x increasing */
+            for (int a2 = 1; a2 < np; a2++) {
+                float vx = px[a2]; int vt = pt[a2]; int j = a2;
+                while (j > 0 && (pt[j - 1] > vt || (pt[j - 1] == vt && px[j - 1] > vx))) { px[j] = px[j - 1]; pt[j] = pt[j - 1]; j--; }
+                px[j] = vx; pt[j] = vt;
+            }
+            int m = 0;
+            for (int a2 = 0; a2 < np; a2++) if (m == 0 || px[a2] >= px[m - 1]) { px[m] = px[a2]; pt[m] = pt[a2]; m++; }
+            score_add_playline(s, lpage[l], ly0[l], ly1[l], ld[l], px, pt, m);
+            free(px); free(pt);
         }
         free(anc);
         score_finish(s);

@@ -36,6 +36,9 @@ void report_print(FILE *f, const Score *s, const Suggestion sg[NLEVELS], const G
     fprintf(f, "Notes:     %d notes, %d rests, %d printed chord symbols\n", nn, s->nnotes - nn, s->nchords);
     if (s->nacc) fprintf(f, "Piano:     %d accompaniment chords/notes (used as harmony, not as the melody)\n", s->nacc);
     if (s->warnings[0]) fprintf(f, "Warnings:\n%s", s->warnings);
+    if (getenv("SC_DEBUG")) for (int i = 0; i < s->nplines; i++)
+        fprintf(f, "  line %d: page %d y %.0f..%.0f, %d anchors, ticks %d..%d, x %.0f..%.0f\n", i, s->plines[i].page, s->plines[i].y0, s->plines[i].y1,
+                s->plines[i].n, s->plines[i].t[0], s->plines[i].t[s->plines[i].n - 1], s->plines[i].x[0], s->plines[i].x[s->plines[i].n - 1]);
     if (shownotes) {
         int m = -1;
         for (int i = 0; i < s->nnotes; i++) {

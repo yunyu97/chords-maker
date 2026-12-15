@@ -43,6 +43,7 @@ typedef struct {
     AudioStream stream; int audio_ok;
     int playing;
     int level, play_melody, play_chords, play_piano;
+    int show_tick;      /* --at: draw the playback bar at this tick without playing (screenshots) */
     int notation;
     int transpose;
     double tempo_scale;
@@ -209,8 +210,10 @@ static void draw_page_view(Rectangle area) {
     }
     BeginScissorMode((int)area.x, (int)area.y, (int)area.width, (int)area.height);
     float y = area.y - app.scroll;
-    int ptick = app.playing ? player_tick(app.pl) : -1;
+    int ptick = app.playing ? player_tick(app.pl) : app.show_tick;
     float total = 0;
+    float bar_top = -1, bar_bot = -1;   /* where the playback bar is, in content coordinates */
+    float barx = 0; int bl = ptick >= 0 ? score_playline_at(&app.s, ptick, &barx) : -1;
     for (int p = 0; p < app.npages; p++) {
         float sc = (area.width - 20) / app.pages[p].width;
         DrawTextureEx(app.pages[p], (Vector2){area.x + 10, y}, 0, sc, WHITE);
@@ -218,7 +221,6 @@ static void draw_page_view(Rectangle area) {
             const Note *n = &app.s.notes[i];
             if (n->box.page != p) continue;
             Rectangle r = {area.x + 10 + n->box.x * sc - 2, y + n->box.y * sc - 2, n->box.w * sc + 4, n->box.h * sc + 4};
-            if (ptick >= n->start && ptick < n->start + n->dur) DrawRectangleRec(r, Fade(HILITE, 0.55f));
             DrawRectangleLinesEx(r, 1.2f, n->npitch ? NOTEBOX : Fade(NOTEBOX, 0.5f));
         }
         for (int i = 0; i < app.s.nacc; i++) {
@@ -232,10 +234,23 @@ static void draw_page_view(Rectangle area) {
             if (c->box.page != p) continue;
             DrawRectangleLinesEx((Rectangle){area.x + 10 + c->box.x * sc - 2, y + c->box.y * sc - 2, c->box.w * sc + 4, c->box.h * sc + 4}, 1.5f, CHORDBOX);
         }
+        /* the playback bar: through the whole system (voice and piano), or the one staff */
+        if (bl >= 0 && app.s.plines[bl].page == p) {
+            const PlayLine *L = &app.s.plines[bl];
+            float bw = L->d * 1.1f * sc; if (bw < 6) bw = 6;
+            Rectangle r = {area.x + 10 + barx * sc - bw / 2, y + L->y0 * sc, bw, (L->y1 - L->y0) * sc};
+            DrawRectangleRec(r, Fade(HILITE, 0.35f));
+            DrawRectangleLinesEx(r, 1.5f, Fade(HILITE, 0.9f));
+            bar_top = r.y - area.y + app.scroll; bar_bot = bar_top + r.height;
+        }
         y += app.pages[p].height * sc + 16;
         total += app.pages[p].height * sc + 16;
     }
     EndScissorMode();
+    /* keep the bar in view while playing */
+    if (bar_top >= 0 && (app.playing || app.show_tick >= 0)) {
+        if (bar_top < app.scroll + 20 || bar_bot > app.scroll + area.height - 20) app.scroll = bar_top - area.height * 0.25f;
+    }
     float maxs = total - area.height; if (maxs < 0) maxs = 0;
     if (CheckCollisionPointRec(GetMousePosition(), area)) app.scroll -= GetMouseWheelMove() * 80;
     if (app.scroll < 0) app.scroll = 0; if (app.scroll > maxs) app.scroll = maxs;
@@ -332,9 +347,10 @@ static void save_dialog(const char *ext_unused, const char *desc_unused) {
 
 int main(int argc, char **argv) {
     const char *shot = NULL, *file = NULL;
-    app.level = LEVEL_EASY; app.play_melody = 1; app.play_chords = 1; app.tempo_scale = 1.0;
+    app.level = LEVEL_EASY; app.play_melody = 1; app.play_chords = 1; app.tempo_scale = 1.0; app.show_tick = -1;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--screenshot") && i + 1 < argc) shot = argv[++i];
+        else if (!strcmp(argv[i], "--at") && i + 1 < argc) app.show_tick = (int)(atof(argv[++i]) * TPQ);
         else if (!strcmp(argv[i], "--level") && i + 1 < argc) { i++; app.level = !strcmp(argv[i], "normal") ? LEVEL_NORMAL : !strcmp(argv[i], "difficult") ? LEVEL_HARD : LEVEL_EASY; }
         else file = argv[i];
     }

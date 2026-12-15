@@ -886,6 +886,9 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
     else { base_letter = 3; base_oct = 3; }                  /* F3 (alto) */
     int alter_set[7][10] = {{0}}, alter_val[7][10];
     int bi = 0;
+    /* the music of this line starts after the clef/key: a start marker anchors the timeline there
+       (a bar line before any note opens no measure) */
+    { Ev e0 = {0}; e0.x = hdr_end; e0.barline = 1; evlist_add(out, e0); }
     /* merge rests and head groups in x order */
     int ri = 0;
     for (int i = 0; i <= nhd; i++) {
@@ -1067,8 +1070,10 @@ void events_to_score(Score *s, EvList *staves, int nstaves, const StaffHeader *h
         {
             /* bar lines around this measure as time anchors */
             int f = M[i].first, la = M[i].last;
-            double xs = (f > 0 && l->e[f - 1].barline) ? l->e[f - 1].x : l->e[f].x - 30;
-            double xe = (la + 1 < l->n && l->e[la + 1].barline && l->e[la + 1].x > 0) ? l->e[la + 1].x : l->e[la].x + 60;
+            /* a bar line counts only if it is on the same line of music (left of the first note,
+               right of the last); at a line break the previous bar line belongs to the line above */
+            double xs = (f > 0 && l->e[f - 1].barline && l->e[f - 1].x > 0 && l->e[f - 1].x < l->e[f].x) ? l->e[f - 1].x : l->e[f].x - 30;
+            double xe = (la + 1 < l->n && l->e[la + 1].barline && l->e[la + 1].x > l->e[la].x) ? l->e[la + 1].x : l->e[la].x + 60;
             add_anchor(anchors, nanchors, &acap, M[i].staff, xs, tick);
             add_anchor(anchors, nanchors, &acap, M[i].staff, xe, tick + len);
         }

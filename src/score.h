@@ -61,6 +61,17 @@ typedef struct {
     SrcBox box;
 } ChordSym;
 
+/* one line of music on a page (a system: voice + piano, or a single staff, or a jianpu row)
+   with a map from time to horizontal position, for the playback bar */
+typedef struct {
+    int page;
+    float y0, y1;      /* vertical extent of the whole system */
+    float d;           /* staff space (bar width) */
+    int n;
+    float *x;          /* positions, in time order */
+    int *t;            /* ticks */
+} PlayLine;
+
 typedef struct {
     char title[128];
     int src;               /* SRC_* */
@@ -77,6 +88,7 @@ typedef struct {
     Note *acc; int nacc, capacc;                /* accompaniment (e.g. the piano under a song):
                                                    harmony evidence and optional playback, never the melody */
     int *mstart; int nmeasures, capm;           /* tick where each measure starts */
+    PlayLine *plines; int nplines;              /* where the music is on the pages */
     int end_tick;
 
     /* page images the score was read from (grey, 8 bit), kept for the GUI */
@@ -91,6 +103,9 @@ void score_free(Score *s);
 Note *score_add_note(Score *s);
 ChordSym *score_add_chord(Score *s);
 Note *score_add_acc(Score *s);
+void score_add_playline(Score *s, int page, float y0, float y1, float d, const float *x, const int *t, int n);
+/* page position of a tick: returns the line index or -1 */
+int  score_playline_at(const Score *s, int tick, float *x);
 void score_add_measure(Score *s, int tick);
 void score_finish(Score *s);   /* sort, fix measures, resolve ties, compute end */
 int  score_measure_len(const Score *s);
