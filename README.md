@@ -127,13 +127,15 @@ Results of the CI run on the 17 tunes (averages; [full per-song table](../../act
 | Staff, clean PNG | 95% | 96% | 17/17 | — |
 | Staff, PDF | 96% | 98% | 17/17 | — |
 | Staff, simulated phone/scanner capture | 96% | 96% | 17/17 | — |
+| the same, after *Rescan* | 96% | 97% | 17/17 | — |
 | Staff with chord names above | 94% | 95% | 17/17 | 187/196 |
 | Voice staff over a piano part (melody from the voice only) | 83% | 92% | 15/17 | — |
 | Staff + guitar TAB | 97% | 98% | 17/17 | — |
 | Guitar TAB alone (no rhythm marks) | 48%* | 97% | — | — |
 | 简谱, template font (DejaVu Sans) | 94% | 99% | 17/17 (`1=` key) | — |
 | 简谱, other font (FreeSans) | 94% | 98% | 17/17 | — |
-| 简谱, simulated capture | 54% | 61% | 16/17 | — |
+| 简谱, simulated capture | 58% | 67% | 16/17 | — |
+| the same, after *Rescan* | 83% | 91% | 16/17 | — |
 | Chord sheet (names over lyrics) | — | — | — | 196/196 |
 
 \* TAB alone has no note values; durations are guessed from spacing.
