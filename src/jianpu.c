@@ -372,7 +372,7 @@ int jianpu_read_page(const Bin *b, int page, Score *s) {
                     if (fabs(mx - g->cx) < (dw * 0.6 > 0.35 * hd ? dw * 0.6 : 0.35 * hd)) {
                         if (k2->y < q->y0 && k2->y > q->y0 - 1.3 * hd) octave++;
                         else if (k2->y > lowest && k2->y < lowest + 1.3 * hd) octave--;
-                    } else if (mx > q->x1 && mx < q->x1 + 0.9 * hd && mx < limit && fabs(k2->y - (cy - 0.1 * hd)) < 0.4 * hd) {
+                    } else if (mx > q->x1 && mx < q->x1 + 2.5 * hd && mx < limit && fabs(k2->y - (cy - 0.1 * hd)) < 0.4 * hd) {   /* a dot in the gap before the next digit belongs to this one */
                         /* one of two dots stacked (the ":" of a repeat sign) is not a duration dot */
                         int stacked = 0;
                         for (int t2 = 0; t2 < nmk; t2++) {

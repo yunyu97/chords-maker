@@ -1,0 +1,45 @@
+name: demo
+
+# Records the one-minute demo video (with sound) from the scripted tour in demo/demo.txt:
+# the window app plays the tour on a virtual 30 fps clock under Xvfb, writing raw frames to a
+# pipe that ffmpeg encodes, and the matching sound to a WAV file.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['demo/**', 'src/gui.c', '.github/workflows/demo.yml']
+
+jobs:
+  demo:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake xvfb ffmpeg \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev libgl1-mesa-dri
+      - name: Piano SoundFont (CC0)
+        run: sh packaging/fetch-soundfont.sh data/piano.sf2
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j
+      - name: Record the tour
+        run: |
+          mkdir -p out
+          mkfifo out/frames.rgba
+          ffmpeg -loglevel error -y -f rawvideo -pix_fmt rgba -s 1440x880 -r 30 -i out/frames.rgba \
+                 -c:v libx264 -preset slow -crf 21 -pix_fmt yuv420p out/video.mp4 &
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -s "-screen 0 1600x1000x24" build/chords-maker --record demo/demo.txt out
+          wait
+          ffmpeg -loglevel error -y -i out/video.mp4 -i out/audio.wav -c:v copy -c:a aac -b:a 160k \
+                 -shortest -movflags +faststart chords-maker-demo.mp4
+          ffprobe -v error -show_entries format=duration,size -of default=nw=1 chords-maker-demo.mp4
+          ffmpeg -loglevel error -y -ss 9 -i chords-maker-demo.mp4 -frames:v 1 chords-maker-demo-poster.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo
+          path: |
+            chords-maker-demo.mp4
+            chords-maker-demo-poster.png

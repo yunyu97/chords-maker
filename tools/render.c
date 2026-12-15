@@ -230,7 +230,10 @@ static void render_jianpu(const Score *s, Canvas *c) {
                     double dx = nx + k * beatw;
                     fill_rect(c, (int)dx, (int)(y - px * 0.38), (int)(dx + dw * 0.9), (int)(y - px * 0.32));
                 }
-                if (d % beat) fill_circle(c, nx + (extra + 1) * beatw - px * 0.2, y - px * 0.33, px * 0.07);
+                if (d % beat) {   /* a dotted note: the dot right after the digit when there are no dashes */
+                    double dx = extra ? nx + (extra + 1) * beatw - px * 0.2 : nx + dw + px * 0.22;
+                    fill_circle(c, dx, y - px * 0.33, px * 0.07);
+                }
             } else if (dotted) fill_circle(c, nx + dw + px * 0.22, y - px * 0.33, px * 0.07);
             if (n->tie_next && mi + 1 < s->nnotes) {
                 const Note *n2 = &s->notes[mi + 1];

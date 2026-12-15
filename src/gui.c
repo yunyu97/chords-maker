@@ -64,6 +64,17 @@ typedef struct {
 
 static App app;
 
+/* ---- demo recording (--record SCRIPT OUTDIR): a scripted tour on a virtual 30 fps clock;
+   every frame is written as raw RGBA to OUTDIR/frames.rgba and the sound to OUTDIR/audio.wav */
+#define REC_FPS 30
+typedef struct { double t; char act[16]; char arg[200]; } DemoStep;
+static DemoStep g_steps[128]; static int g_nsteps, g_step;
+static FILE *g_rec; static float *g_wav; static long g_wav_n, g_wav_cap;
+static double g_vt;                 /* virtual time, seconds */
+static char g_caption[200];
+static int g_demo_hover = -1;       /* point at the n-th chord name on the page */
+static char g_rec_dir[600];
+
 /* the mouse, or a fixed point for screenshots (--mouse X Y) */
 static int g_mouse_fixed; static Vector2 g_mouse_at;
 static Vector2 mouse_pos(void) { return g_mouse_fixed ? g_mouse_at : GetMousePosition(); }
@@ -99,6 +110,12 @@ static void analyse(void) {
 }
 
 static void stop(void) { app.playing = 0; if (app.audio_ok) StopAudioStream(app.stream); }
+static void rec_audio(const float *st, int n) {
+    if (g_wav_n + n > g_wav_cap) { g_wav_cap = (g_wav_n + n) * 2; g_wav = realloc(g_wav, sizeof(float) * 2 * g_wav_cap); }
+    if (st) memcpy(g_wav + 2 * g_wav_n, st, sizeof(float) * 2 * n);
+    else memset(g_wav + 2 * g_wav_n, 0, sizeof(float) * 2 * n);
+    g_wav_n += n;
+}
 
 /* Reading runs on a worker thread so the window stays responsive. */
 typedef struct { char path[1024]; int notation; Score s; int ok; char err[512]; volatile int done; int rescan; char msg[256]; } LoadJob;
@@ -124,7 +141,7 @@ static void open_file_ex(const char *path, int rescan) {
     job.notation = app.notation;
     job.rescan = rescan;
     loading = 1;
-    if (!sc_thread_run(load_worker, &job)) load_worker(&job);   /* no thread: read here */
+    if (g_rec || !sc_thread_run(load_worker, &job)) load_worker(&job);   /* no thread (or recording): read here */
 }
 
 static void open_file(const char *path) { open_file_ex(path, 0); }
@@ -167,15 +184,23 @@ static void poll_loading(void) {
 }
 
 static void start_playback(void) {
-    if (!app.loaded || !app.audio_ok) return;
+    if (!app.loaded || (!app.audio_ok && !g_rec)) return;
     player_set_strum(app.pl, app.strum_kind);
     player_load(app.pl, &app.s, &app.sg[app.level], &app.db, app.play_melody, app.play_chords, app.play_piano, app.tempo_scale);
     player_seek(app.pl, 0);
     app.playing = 1;
-    PlayAudioStream(app.stream);
+    if (app.audio_ok) PlayAudioStream(app.stream);
 }
 
 static void feed_audio(void) {
+    if (g_rec) {   /* recording: exactly one frame's worth of sound per frame */
+        static float buf[2 * (RATE / REC_FPS)];
+        int got = 0;
+        if (app.playing) { got = player_render(app.pl, buf, RATE / REC_FPS); if (got < RATE / REC_FPS) app.playing = 0; }
+        if (got < RATE / REC_FPS) memset(buf + 2 * got, 0, sizeof(float) * 2 * (RATE / REC_FPS - got));
+        rec_audio(buf, RATE / REC_FPS);
+        return;
+    }
     if (!app.playing) return;
     while (IsAudioStreamProcessed(app.stream)) {
         int got = player_render(app.pl, app.sample, CHUNK);
@@ -267,6 +292,9 @@ static void draw_page_view(Rectangle area) {
                 DrawRectangleRec(lr, over ? Fade(HILITE, 0.5f) : Fade((Color){255, 246, 214, 255}, 0.8f));
                 text(lab[k].name, lx, ly, fs, (Color){160, 10, 30, 255});
                 if (over) { app.hover_slot = lab[k].slot; app.hover_at = (Vector2){lx, ly + fs + 4}; }
+                if (g_demo_hover >= 0 && k == g_demo_hover && ly > area.y + 20 && ly < area.y + area.height - 60) {   /* demo: point at this chord */
+                    g_mouse_fixed = 1; g_mouse_at = (Vector2){lx + tw / 2, ly + fs / 2};
+                }
             }
         }
         /* the playback bar: through the whole system (voice and piano), or the one staff */
@@ -444,6 +472,27 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--screenshot") && i + 1 < argc) shot = argv[++i];
         else if (!strcmp(argv[i], "--rescan")) rescan_arg = 1;
+        else if (!strcmp(argv[i], "--record") && i + 2 < argc) {
+            FILE *sf = fopen(argv[i + 1], "r");
+            char line[256];
+            while (sf && fgets(line, sizeof line, sf) && g_nsteps < 128) {
+                DemoStep *d = &g_steps[g_nsteps];
+                if (line[0] == '#' || line[0] == '\n') continue;
+                d->arg[0] = 0;
+                int n = 0;
+                if (sscanf(line, "%lf %15s %n", &d->t, d->act, &n) >= 2) {
+                    snprintf(d->arg, sizeof d->arg, "%s", line + n);
+                    d->arg[strcspn(d->arg, "\r\n")] = 0;
+                    g_nsteps++;
+                }
+            }
+            if (sf) fclose(sf);
+            snprintf(g_rec_dir, sizeof g_rec_dir, "%s", argv[i + 2]);
+            char fp[700]; snprintf(fp, sizeof fp, "%s/frames.rgba", g_rec_dir);
+            g_rec = fopen(fp, "wb");
+            if (!g_rec) { fprintf(stderr, "cannot write %s\n", fp); return 1; }
+            i += 2;
+        }
         else if (!strcmp(argv[i], "--mouse") && i + 2 < argc) { mouse_x = atoi(argv[i + 1]); mouse_y = atoi(argv[i + 2]); i += 2; }
         else if (!strcmp(argv[i], "--strum") && i + 1 < argc) { i++; app.strum_kind = !strcmp(argv[i], "folk") ? STRUM_FOLK : !strcmp(argv[i], "eighths") ? STRUM_EIGHTHS : STRUM_BEATS; }
         else if (!strcmp(argv[i], "--at") && i + 1 < argc) app.show_tick = (int)(atof(argv[++i]) * TPQ);
@@ -451,11 +500,12 @@ int main(int argc, char **argv) {
         else file = argv[i];
     }
     sc_init_paths(argv[0]);
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_WINDOW_HIGHDPI | (shot ? FLAG_WINDOW_HIDDEN : 0));
+    SetConfigFlags(FLAG_MSAA_4X_HINT | (g_rec ? 0 : FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_HIGHDPI) | (shot ? FLAG_WINDOW_HIDDEN : 0));
     SetTraceLogLevel(LOG_WARNING);
     InitWindow(1440, 880, "Chords Maker");
     g_t0 = GetTime(); TM("InitWindow");
-    SetTargetFPS(60);
+    SetTargetFPS(g_rec ? 0 : 60);
+    if (g_rec) { g_mouse_fixed = 1; g_mouse_at = (Vector2){-100, -100}; }
     char path[1100];
     if (sc_find_data("logo.png", path, sizeof path)) {
         Image ic = LoadImage(path);
@@ -474,7 +524,7 @@ int main(int argc, char **argv) {
     }
     TM("logo + font");
     if (!guitar_load_default(&app.db, argv[0])) snprintf(app.status, sizeof app.status, "chord database not found (data/chords-db-guitar.json)");
-    if (!shot) {
+    if (!shot && !g_rec) {
         InitAudioDevice();
         app.audio_ok = IsAudioDeviceReady();
         if (app.audio_ok) {
@@ -495,6 +545,20 @@ int main(int argc, char **argv) {
             if (fl.count) open_file(fl.paths[0]);
             UnloadDroppedFiles(fl);
         }
+        while (g_rec && g_step < g_nsteps && g_steps[g_step].t <= g_vt + 1e-6) {
+            /* the demo script: open FILE, play, stop, level L, strum S, piano on|off, point N, nopoint, caption TEXT, end */
+            DemoStep *d = &g_steps[g_step++];
+            if (!strcmp(d->act, "open")) { open_file(d->arg); poll_loading(); }
+            else if (!strcmp(d->act, "play")) start_playback();
+            else if (!strcmp(d->act, "stop")) stop();
+            else if (!strcmp(d->act, "level")) { app.level = !strcmp(d->arg, "normal") ? LEVEL_NORMAL : !strcmp(d->arg, "difficult") ? LEVEL_HARD : LEVEL_EASY; if (app.playing) { double t = player_time(app.pl); start_playback(); player_seek(app.pl, t); } }
+            else if (!strcmp(d->act, "strum")) { app.strum_kind = !strcmp(d->arg, "folk") ? STRUM_FOLK : !strcmp(d->arg, "eighths") ? STRUM_EIGHTHS : STRUM_BEATS; if (app.playing) { double t = player_time(app.pl); start_playback(); player_seek(app.pl, t); } }
+            else if (!strcmp(d->act, "point")) g_demo_hover = atoi(d->arg);
+            else if (!strcmp(d->act, "nopoint")) { g_demo_hover = -1; g_mouse_at = (Vector2){-100, -100}; }
+            else if (!strcmp(d->act, "caption")) snprintf(g_caption, sizeof g_caption, "%s", d->arg);
+            else if (!strcmp(d->act, "end")) g_vt = 1e9;
+        }
+        if (g_rec && g_vt >= 1e8) break;
         poll_loading();
         feed_audio();
         int W = GetScreenWidth(), H = GetScreenHeight();
@@ -596,7 +660,26 @@ int main(int argc, char **argv) {
             /* read the page again in other ways, for notes that were missed */
             if (button("Rescan", W - 96.0f, H - 27.0f, 88, 26, 0)) { stop(); open_file_ex(app.path, 1); }
         }
+        if (g_rec && g_caption[0]) {
+            /* demo caption over the bottom of the page */
+            float fs = 30, tw = text_w(g_caption, fs);
+            Rectangle r = {(W - tw) / 2 - 24, H - 28 - 72, tw + 48, fs + 24};
+            DrawRectangleRounded(r, 0.3f, 8, Fade((Color){40, 34, 28, 255}, 0.86f));
+            text(g_caption, (W - tw) / 2, r.y + 12, fs, (Color){255, 246, 214, 255});
+        }
         EndDrawing();
+        if (g_rec) {
+            Image im = LoadImageFromScreen();
+            ImageFormat(&im, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+            /* every frame the same size (display scaling may change the framebuffer) */
+            if (im.width != 1440 || im.height != 880) ImageResize(&im, 1440, 880);
+            if (frames == 0) printf("record %dx%d at %d fps\n", im.width, im.height, REC_FPS);
+            fwrite(im.data, 4, (size_t)im.width * im.height, g_rec);
+            UnloadImage(im);
+            frames++;
+            g_vt += 1.0 / REC_FPS;
+            continue;
+        }
         if (frames < 3 && !loading) TM("frame");
         if (shot && !loading && ++frames >= 3) {
             Image im = LoadImageFromScreen();
@@ -604,6 +687,12 @@ int main(int argc, char **argv) {
             UnloadImage(im);
             break;
         }
+    }
+    if (g_rec) {
+        fclose(g_rec);
+        char wp[700]; snprintf(wp, sizeof wp, "%s/audio.wav", g_rec_dir);
+        wav_write(wp, g_wav, (int)g_wav_n, RATE);
+        printf("recorded %d frames, %.1f s\n", frames, frames / (double)REC_FPS);
     }
     while (loading && !job.done) WaitTime(0.05);   /* do not exit under a running reader */
     stop();
