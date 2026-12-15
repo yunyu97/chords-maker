@@ -264,6 +264,12 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
         all_jianpu = 0;
         Bin nb = bin_clone(&b);
         remove_staff_lines(&nb, st, ns);
+        if (!getenv("SC_NO_SLURS")) remove_slurs(&nb, st, ns);
+        if (getenv("SC_DUMPNB")) {
+            char dn[600]; snprintf(dn, sizeof dn, "%s.%d.pgm", getenv("SC_DUMPNB"), page);
+            FILE *df = fopen(dn, "wb");
+            if (df) { fprintf(df, "P5 %d %d 255\n", nb.w, nb.h); for (size_t q = 0; q < (size_t)nb.w * nb.h; q++) fputc(nb.b[q] ? 0 : 255, df); fclose(df); }
+        }
         TMARK("staff-line removal");
         Comp *c; int *labels;
         int nc = bin_components(&nb, &c, &labels);

@@ -162,6 +162,60 @@ static void erase_line(Bin *b, double yc, int t, int x0, int x1, int limit) {
     }
 }
 
+/* Slurs and long ties: thin curved strokes that run across stems and land on note heads,
+ * where they hide heads and look like beams or flags. Ink that is thin vertically is grouped
+ * into strokes, and long flat strokes are erased. Stems (tall), beams (thick), heads and the
+ * short strokes of letters and digits stay. */
+void remove_slurs(Bin *b, const Staff *st, int n) {
+    if (n <= 0) return;
+    double dd[64]; int nd = 0;
+    for (int i = 0; i < n && nd < 64; i++) if (st[i].nlines == 5) dd[nd++] = st[i].d;
+    if (!nd) return;
+    for (int i = 1; i < nd; i++) { double v = dd[i]; int j = i; while (j > 0 && dd[j - 1] > v) { dd[j] = dd[j - 1]; j--; } dd[j] = v; }
+    double d = dd[nd / 2];
+    int W = b->w, H = b->h, thin = (int)(0.36 * d + 0.5); if (thin < 2) thin = 2;
+    unsigned char *m = calloc((size_t)W * H, 1);
+    for (int x = 0; x < W; x++) {
+        int y = 0;
+        while (y < H) {
+            if (!BIN(b, x, y)) { y++; continue; }
+            int y0 = y; while (y < H && BIN(b, x, y)) y++;
+            if (y - y0 <= thin) for (int k = y0; k < y; k++) m[(size_t)k * W + x] = 1;
+        }
+    }
+    int *stack = malloc(sizeof(int) * (size_t)W * 64), cap = W * 64;
+    int *pix = malloc(sizeof(int) * (size_t)W * 64), pcap = W * 64;
+    int erased = 0;
+    for (size_t start = 0; start < (size_t)W * H; start++) {
+        if (m[start] != 1) continue;
+        int sp = 0, np = 0, x0 = W, x1 = -1, y0 = H, y1 = -1;
+        stack[sp++] = (int)start; m[start] = 2;
+        while (sp) {
+            int p = stack[--sp], px = p % W, py = p / W;
+            if (np == pcap) { pcap *= 2; pix = realloc(pix, sizeof(int) * pcap); }
+            pix[np++] = p;
+            if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
+            for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+                int qx = px + dx, qy = py + dy;
+                if (qx < 0 || qy < 0 || qx >= W || qy >= H) continue;
+                size_t q = (size_t)qy * W + qx;
+                if (m[q] != 1) continue;
+                m[q] = 2;
+                if (sp == cap) { cap *= 2; stack = realloc(stack, sizeof(int) * cap); }
+                stack[sp++] = (int)q;
+            }
+        }
+        int w = x1 - x0 + 1, h = y1 - y0 + 1;
+        /* long and flat, and a stroke (about one pixel run per column), not a filled shape */
+        if (w >= 2.4 * d && h <= 0.7 * w && h <= 4 * d && np <= w * (thin + 2)) {
+            for (int k = 0; k < np; k++) b->b[pix[k]] = 0;
+            erased++;
+        }
+    }
+    if (getenv("SC_DEBUG")) fprintf(stderr, "slurs and long ties erased: %d\n", erased);
+    free(stack); free(pix); free(m);
+}
+
 void remove_staff_lines(Bin *b, const Staff *st, int n) {
     for (int i = 0; i < n; i++) {
         const Staff *s = &st[i];
@@ -331,6 +385,7 @@ typedef struct {
     int label;
     int used;
     int dotx;          /* x of the last augmentation dot (pieces of one dot are counted once) */
+    int ringshape;     /* found by the whole-note ring test (already a strict shape check) */
 } Head;
 
 static int head_cmp(const void *a, const void *b) {
@@ -647,7 +702,7 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
                     for (int xx = (int)(x - a); xx <= (int)(x - 0.55 * a); xx++) lside |= bin_get(orig, xx, row);
                     for (int xx = (int)(x + 0.55 * a); xx <= (int)(x + a); xx++) rside |= bin_get(orig, xx, row);
                     for (int xx = (int)(x - 0.2 * a); xx <= (int)(x + 0.2 * a); xx++) mid += bin_get(orig, xx, row);
-                    if (fr >= 0.68 && fc <= 0.08 && fo <= 0.12 && lside && rside && mid == 0) {
+                    if (fr >= 0.68 && fc <= 0.10 && fo <= 0.14 && lside && rside && mid == 0) {
                         double sc2 = fr - fc - fo;
                         if (sc2 > best_score) { best_score = sc2; best_x = x; best_a = a; }
                     }
@@ -666,7 +721,7 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
                         if (nhd == caph) { caph = caph ? caph * 2 : 64; heads = realloc(heads, caph * sizeof(Head)); }
                         Head *hd = &heads[nhd++];
                         memset(hd, 0, sizeof *hd);
-                        hd->cx = best_x; hd->cy = cy; hd->w = (int)(2 * best_a); hd->h = (int)d; hd->hollow = 1;
+                        hd->cx = best_x; hd->cy = cy; hd->w = (int)(2 * best_a); hd->h = (int)d; hd->hollow = 1; hd->ringshape = 1;
                         hd->label = labels[(size_t)(int)cy * nb->w + best_x + (int)(0.8 * best_a)];
                         if (dbg() > 1) fprintf(stderr, "  ring-shape head at %d,%.0f (a=%.2f)\n", best_x, cy, best_a / d);
                     }
@@ -821,7 +876,7 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
                 int cnt = 0, in = 0, runlen = 0, gap = 0;
                 for (int y = y0; y <= y1; y++) {
                     int v = bin_get(nb, x, y) || bin_get(nb, x + 1, y) || bin_get(nb, x - 1, y);
-                    if (v) { if (!in && gap > 0.08 * d) runlen = 0; in = 1; runlen++; gap = 0; if (runlen == (int)(0.18 * d) + 1) cnt++; }
+                    if (v) { if (!in && gap > 0.08 * d) runlen = 0; in = 1; runlen++; gap = 0; if (runlen == (int)(0.3 * d) + 1) cnt++; }   /* thicker than a slur */
                     else { in = 0; gap++; }
                 }
                 if (cnt > maxc) maxc = cnt;
@@ -835,7 +890,66 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
     {
         int k2 = 0;
         for (int i = 0; i < nhd; i++) {
-            if (heads[i].hollow && !heads[i].stem && heads[i].w < 1.4 * d) {
+            /* a "hollow head" inside the staff whose stem runs from the top line to the bottom
+               line is the space between a bar line and a slur or tie, not a note */
+            if (heads[i].hollow && heads[i].stem && heads[i].cy > top + 0.4 * d && heads[i].cy < bot - 0.4 * d) {
+                int t2, b2;
+                if (vrun_len(nb, heads[i].stem_x, (int)st->y[2], &t2, &b2) > 0 && t2 <= top + 0.2 * d && b2 >= bot - 0.2 * d) {
+                    if (dbg() > 1) fprintf(stderr, "  hollow head on a bar line dropped at %.0f,%.0f\n", heads[i].cx, heads[i].cy);
+                    continue;
+                }
+            }
+            /* where a beam meets the top of a stem, the joint is a solid blob that passes for a
+               head; a real note is never at the far end of another note's stem */
+            {
+                int at_tip = 0;
+                for (int j = 0; j < nhd && !at_tip; j++) {
+                    if (j == i || !heads[j].stem) continue;
+                    if (dbg() > 2 && fabs(heads[j].cx - heads[i].cx) < 2 * d) fprintf(stderr, "   tip? head %.0f,%.0f vs %.0f,%.0f stem_x %d tip %d\n", heads[i].cx, heads[i].cy, heads[j].cx, heads[j].cy, heads[j].stem_x, heads[j].stem_tip);
+                    /* how far from the tip, back along the stem towards its head */
+                    double back = heads[j].stem == 1 ? heads[i].cy - heads[j].stem_tip : heads[j].stem_tip - heads[i].cy;
+                    if (fabs(heads[j].stem_x - heads[i].cx) < 0.7 * d && back > -0.7 * d && back < 1.2 * d
+                        && fabs(heads[i].cy - heads[j].cy) > 1.5 * d) at_tip = 1;
+                }
+                if (at_tip) {
+                    /* ... and the beam runs on sideways from it (a head is only a head wide) */
+                    int longest = 0;
+                    for (int dy = -(int)(0.25 * d); dy <= (int)(0.25 * d); dy++) {
+                        int l, r, y = (int)heads[i].cy + dy;
+                        if (!bin_get(nb, (int)heads[i].cx, y)) continue;
+                        hrun_len(nb, (int)heads[i].cx, y, &l, &r);
+                        if (r - l + 1 > longest) longest = r - l + 1;
+                    }
+                    if (longest < 1.8 * d && !heads[i].hollow) at_tip = 0;   /* an open "head" there is a ring of slur and fingering */
+                }
+                if (at_tip) {
+                    if (dbg() > 1) fprintf(stderr, "  head at the tip of another stem dropped at %.0f,%.0f\n", heads[i].cx, heads[i].cy);
+                    continue;
+                }
+            }
+            /* a whole note (open, no stem) is never in a chord with a stemmed note: an "open head"
+               right above or below a stemmed one is a ring of slur and fingering, not a note */
+            if (heads[i].hollow && !heads[i].stem) {
+                int beside_stemmed = 0;
+                for (int j = 0; j < nhd; j++)
+                    if (j != i && heads[j].stem && fabs(heads[j].cx - heads[i].cx) < 0.6 * d && fabs(heads[j].cy - heads[i].cy) > 0.7 * d) beside_stemmed = 1;
+                if (beside_stemmed) {
+                    if (dbg() > 1) fprintf(stderr, "  stemless open head over a stemmed note dropped at %.0f,%.0f\n", heads[i].cx, heads[i].cy);
+                    continue;
+                }
+            }
+            int keep_ring = 0;
+            if (heads[i].ringshape && heads[i].w >= 1.1 * d) {
+                /* a whole note has no long vertical stroke beside it (the curl of a flag on a
+                   stem encloses a ring too) */
+                keep_ring = 1;
+                for (int x = (int)(heads[i].cx - 0.75 * heads[i].w); x <= (int)(heads[i].cx + 0.75 * heads[i].w) && keep_ring; x++)
+                    for (int y = (int)(heads[i].cy - 0.4 * d); y <= (int)(heads[i].cy + 0.4 * d); y += 2) {
+                        int t2, b2;
+                        if (bin_get(nb, x, y) && vrun_len(nb, x, y, &t2, &b2) >= 1.8 * d) { keep_ring = 0; break; }
+                    }
+            }
+            if (heads[i].hollow && !heads[i].stem && heads[i].w < 1.4 * d && !keep_ring) {
                 if (dbg() > 1) fprintf(stderr, "  narrow stemless ring dropped at %.0f,%.0f (w=%.2f)\n", heads[i].cx, heads[i].cy, heads[i].w / d);
                 continue;
             }
@@ -902,6 +1016,53 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
         }
         if (nbar < 256) { barx[nbar] = x; barl[nbar] = bx0; barr[nbar] = bx1; barrep[nbar] = 0; nbar++; }
         if (w > 0.35 * d) finalbar = 1;
+    }
+    /* bar lines touched by a slur or a tie are not shapes of their own: find them as straight
+       vertical runs from the top line to the bottom line with no note head beside them */
+    {
+        int run0 = -1;
+        for (int x = (int)(hdr_end + d); x <= xhi + 1; x++) {
+            int ok = 0;
+            if (x <= xhi) {
+                int t2, b2;
+                /* (a bar may run on down to the staff below, in a piano system) */
+                /* the staff exactly, or on through the staff above/below (a stem that crosses the
+                   whole staff stops soon after it) */
+                if (vrun_len(nb, x, (int)st->y[2], &t2, &b2) > 0 && t2 <= top + 0.2 * d && b2 >= bot - 0.2 * d) {
+                    int top_ok = t2 >= top - 0.6 * d || t2 <= top - 3 * d;
+                    int bot_ok = b2 <= bot + 0.6 * d || b2 >= bot + 3 * d;
+                    ok = top_ok && bot_ok;
+                    /* a stem ends in a note head: rows near either end with a head's worth of ink
+                       beside the line (a head broken by line removal counts too) */
+                    for (int e = 0; e < 2 && ok; e++) {
+                        int wide = 0;
+                        for (int k = 0; k <= (int)(0.6 * d); k++) {
+                            int y = e ? b2 - k : t2 + k, ink = 0;
+                            if (y < 0 || y >= nb->h) continue;
+                            for (int xx = x - (int)(1.0 * d); xx <= x + (int)(1.0 * d); xx++)
+                                if (abs(xx - x) > 3 && bin_get(nb, xx, y)) ink++;
+                            if (ink >= 0.55 * d) wide++;
+                        }
+                        if (dbg() > 2) fprintf(stderr, "   bar run x=%d t2=%d b2=%d end %d wide %d\n", x, t2, b2, e, wide);
+                        if (wide >= 0.25 * d) ok = 0;
+                    }
+                }
+            }
+            if (ok && run0 < 0) run0 = x;
+            if (!ok && run0 >= 0) {
+                int x0b = run0, x1b = x - 1; run0 = -1;
+                if (x1b - x0b + 1 > 0.45 * d) continue;
+                double bx = (x0b + x1b) / 2.0;
+                int near = 0;
+                for (int q = 0; q < nbar; q++) if (fabs(barx[q] - bx) < 1.0 * d) near = 1;
+                for (int q = 0; q < nhd && !near; q++) if (fabs(heads[q].cx - bx) < 1.1 * d) near = 1;
+                if (near || nbar >= 256) continue;
+                if (dbg() > 1) fprintf(stderr, "  bar line found as a vertical run at x %.0f\n", bx);
+                int at = nbar;
+                while (at > 0 && barx[at - 1] > bx) { barx[at] = barx[at - 1]; barl[at] = barl[at - 1]; barr[at] = barr[at - 1]; barrep[at] = barrep[at - 1]; at--; }
+                barx[at] = bx; barl[at] = x0b; barr[at] = x1b; barrep[at] = 0; nbar++;
+            }
+        }
     }
     /* repeat signs: two dots in the middle spaces just left (end of repeat) or right (start) of a bar line */
     int line_start_repeat = 0;

@@ -15,6 +15,7 @@ typedef struct {
 
 int  find_staves(const Bin *b, Staff *st, int max);
 void remove_staff_lines(Bin *b, const Staff *st, int n);
+void remove_slurs(Bin *b, const Staff *st, int n);   /* after remove_staff_lines */
 void group_systems(const Bin *nb, const Comp *c, int nc, Staff *st, int n);
 
 /* A recognised musical event on one staff, before timing is resolved. */
