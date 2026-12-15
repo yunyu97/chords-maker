@@ -16,7 +16,8 @@ every measure, with fingering diagrams:
 
 It reads four kinds of notation:
 
-* **common staff notation** (treble or bass clef, key and time signatures, notes from whole to sixteenth, dots, ties, rests, accidentals; on piano scores, the lower staff is used as harmony),
+* **common staff notation**: treble or bass clef, key and time signatures, notes from whole to sixteenth, dots, ties, rests and accidentals,
+* **songs with piano** (a voice staff above a piano part): the melody comes from the singing staff only. The piano staves are kept as a separate accompaniment part that steers the chord choice and can be played along with the melody, but never on its own,
 * **chord names**, printed above a staff, above 简谱, or on a chord sheet with lyrics,
 * **guitar TAB**, alone or under a staff,
 * **简谱 (jianpu, numbered notation)**: `1=G` keys, octave dots, underlines, dashes, dotted notes, sharps and flats.
@@ -39,7 +40,7 @@ Installers are on the [Releases](../../releases) page:
 **Window**: click *Open...* or drop a file on the window. Recognised notes are boxed in green and printed chord names in blue. You can then:
 
 * choose *Easy*, *Normal* or *Difficult* to see the chord chart and the diagrams,
-* use *Play* to hear the melody (piano) and the chords (strummed guitar). *Melody* and *Chords* turn each part on or off,
+* use *Play* to hear the melody (piano) and the chords (strummed guitar). *Melody* and *Chords* turn each part on or off. On a song with a piano part, *Piano* plays that part along with the melody,
 * use *Key* to transpose and the `<` `>` buttons to change the tempo,
 * use the notation button (*Auto*, *Staff*, *TAB*, *Jianpu*, *Chords*) to force a reader when auto-detection picks the wrong one,
 * use *Save as...* to export MIDI, MusicXML (opens in MuseScore), ABC or a WAV recording.
@@ -51,6 +52,7 @@ chords-maker-cli song.png                       # key, metre, and chords at all 
 chords-maker-cli --level easy --diagrams song.pdf
 chords-maker-cli --notes jianpu.jpg             # list the notes it read
 chords-maker-cli --play --with-chords song.png  # listen
+chords-maker-cli --play --with-piano song.pdf   # melody together with the score's piano part
 chords-maker-cli --midi out.mid --musicxml out.musicxml --wav out.wav --level normal song.png
 chords-maker-cli --transpose -2 song.abc        # transpose before choosing chords
 chords-maker-cli --type jianpu page.png         # force a notation reader
@@ -106,7 +108,7 @@ project on common pop progressions:
 * a 12-bar blues with seventh chords
 
 The keys are C, G, D, A, E, F, B♭, E♭, A minor and F♯ minor, in 3/4, 4/4 and 6/8.
-Each tune is engraved with LilyPond as staff, staff with chord names, staff with TAB and TAB alone. It is also drawn as 简谱 in two fonts and as a chord sheet. Simulated phone or scanner captures add rotation, blur, noise and uneven light.
+Each tune is engraved with LilyPond as staff, staff with chord names, voice over a piano part, staff with TAB and TAB alone. It is also drawn as 简谱 in two fonts and as a chord sheet. Simulated phone or scanner captures add rotation, blur, noise and uneven light.
 
 "Notes" counts a note as right only when both its pitch and its duration are right, after aligning the read sequence with the truth. For TAB alone it counts pitch only, because plain TAB has no rhythm. For chord sheets it counts chord names read. "Chords" is the share of beats where the suggested chord has the same root and third as the reference chords of a common arrangement (the MIREX *majmin* measure). It is computed on the true melody, without printed chord names.
 

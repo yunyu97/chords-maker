@@ -100,7 +100,7 @@ static long tick_to_sample(const Player *p, long tick) {
 }
 
 void player_load(Player *p, const Score *s, const Suggestion *sg, const GuitarDB *db,
-                 int play_melody, int play_chords, double tempo_scale) {
+                 int play_melody, int play_chords, int play_accomp, double tempo_scale) {
     p->nev = 0; p->pos = 0; p->next = 0;
     p->tempo = s->tempo > 0 ? s->tempo : 100;
     p->tempo_scale = tempo_scale > 0 ? tempo_scale : 1.0;
@@ -119,6 +119,19 @@ void player_load(Player *p, const Score *s, const Suggestion *sg, const GuitarDB
             for (int k = 0; k < n->npitch; k++) {
                 PEv on = {tick_to_sample(p, n->start), EV_ON, n->pitch[k], k ? 0.55f : 0.8f, {0}, 0};
                 PEv off = {tick_to_sample(p, n->start + dur) - p->rate / 100, EV_OFF, n->pitch[k], 0, {0}, 0};
+                if (off.t <= on.t) off.t = on.t + 1;
+                add_ev(p, on); add_ev(p, off);
+                if (off.t > end) end = off.t;
+            }
+        }
+    }
+    if (play_accomp) {
+        /* the accompaniment (piano part), softer, with the melody */
+        for (int i = 0; i < s->nacc; i++) {
+            const Note *n = &s->acc[i];
+            for (int k = 0; k < n->npitch; k++) {
+                PEv on = {tick_to_sample(p, n->start), EV_ON, n->pitch[k], 0.42f, {0}, 0};
+                PEv off = {tick_to_sample(p, n->start + n->dur) - p->rate / 100, EV_OFF, n->pitch[k], 0, {0}, 0};
                 if (off.t <= on.t) off.t = on.t + 1;
                 add_ev(p, on); add_ev(p, off);
                 if (off.t > end) end = off.t;

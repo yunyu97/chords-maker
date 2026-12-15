@@ -15,7 +15,7 @@ const char *player_voice_name(const Player *p);
 
 /* sg may be NULL (melody only). tempo_scale 1.0 = as written. */
 void    player_load(Player *p, const Score *s, const Suggestion *sg, const GuitarDB *db,
-                    int play_melody, int play_chords, double tempo_scale);
+                    int play_melody, int play_chords, int play_accomp, double tempo_scale);
 int     player_render(Player *p, float *stereo, int frames);  /* frames written; < frames at the end */
 void    player_seek(Player *p, double seconds);
 double  player_time(const Player *p);

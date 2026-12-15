@@ -50,9 +50,9 @@ int midi_write(const Score *s, const char *path, const int *chord_tick, const in
                const int (*vm)[6], int nchords) {
     FILE *f = fopen(path, "wb");
     if (!f) return 0;
-    fputs("MThd", f); put32(f, 6); fputc(0, f); fputc(1, f); fputc(0, f); fputc(nchords ? 2 : 1, f);
+    fputs("MThd", f); put32(f, 6); fputc(0, f); fputc(1, f); fputc(0, f); fputc(1 + (nchords ? 1 : 0) + (s->nacc ? 1 : 0), f);
     fputc(TPQ >> 8, f); fputc(TPQ & 0xFF, f);
-    MEv *ev = malloc(sizeof(MEv) * (s->nnotes * SC_MAXPITCH * 2 + nchords * 12 + 4));
+    MEv *ev = malloc(sizeof(MEv) * ((s->nnotes + s->nacc) * SC_MAXPITCH * 2 + nchords * 12 + 4));
     int n = 0;
     for (int i = 0; i < s->nnotes; i++) {
         const Note *nt = &s->notes[i];
@@ -76,6 +76,15 @@ int midi_write(const Score *s, const char *path, const int *chord_tick, const in
                 ev[n].tick = chord_tick[i] + chord_len[i] - 1; ev[n].b[0] = 0x81; ev[n].b[1] = vm[i][k]; ev[n].b[2] = 0; ev[n].n = 3; n++;
             }
         write_track(f, ev, n, 25, 1, 0, "Chords (acoustic guitar)");
+    }
+    if (s->nacc) {
+        n = 0;
+        for (int i = 0; i < s->nacc; i++)
+            for (int k = 0; k < s->acc[i].npitch; k++) {
+                ev[n].tick = s->acc[i].start; ev[n].b[0] = 0x92; ev[n].b[1] = s->acc[i].pitch[k]; ev[n].b[2] = 60; ev[n].n = 3; n++;
+                ev[n].tick = s->acc[i].start + s->acc[i].dur - 1; ev[n].b[0] = 0x82; ev[n].b[1] = s->acc[i].pitch[k]; ev[n].b[2] = 0; ev[n].n = 3; n++;
+            }
+        write_track(f, ev, n, 0, 2, 0, "Piano accompaniment");
     }
     free(ev);
     fclose(f);
@@ -285,6 +294,33 @@ int lilypond_write(const Score *s, const char *path, int style) {
         }
         fputs("\n}\n", f);
     }
+    if (style == 5) {
+        /* a simple piano accompaniment from the chord symbols: right hand plays the chord on
+           every beat, left hand the root, like the piano part under a song */
+        int beat = TPQ * 4 / (s->ts_den ? s->ts_den : 4);
+        if (s->ts_den == 8 && s->ts_num % 3 == 0) beat = TPQ * 3 / 2;
+        for (int hand = 0; hand < 2; hand++) {
+            fprintf(f, "%s = {\n  \\key %s \\%s \\time %d/%d \\numericTimeSignature ", hand ? "pianoLH" : "pianoRH", kn,
+                    s->key_minor ? "minor" : "major", s->ts_num, s->ts_den);
+            if (s->pickup) { char d[8]; ly_dur_piece(s->pickup, d); fprintf(f, "\\partial %s ", d); }
+            for (int m = 0; m < s->nmeasures; m++) {
+                int a = s->mstart[m], b = m + 1 < s->nmeasures ? s->mstart[m + 1] : s->end_tick;
+                for (int t = a; t < b; t += beat) {
+                    int len = (t + beat <= b) ? beat : b - t;
+                    const ScChord *c = NULL;
+                    for (int i = 0; i < s->nchords; i++) if (s->chords[i].start <= t) c = &s->chords[i].chord;
+                    Note n; memset(&n, 0, sizeof n);
+                    if (c && c->root >= 0) {
+                        if (hand == 0) { int pcs[8], np = chord_pcs(c, pcs); for (int k = 0; k < np && k < 4; k++) n.pitch[n.npitch++] = 60 + pcs[k]; }
+                        else { n.npitch = 1; n.pitch[0] = 36 + c->root; }
+                    }
+                    ly_event(f, &n, flats, len, 0, NULL, 0);
+                }
+                fputs("|\n  ", f);
+            }
+            fputs("\\bar \"|.\"\n}\n", f);
+        }
+    }
     fputs("\\score {\n  <<\n", f);
     if (style == 1) fputs("    \\new ChordNames \\harm\n", f);
     if (style == 2) {
@@ -292,6 +328,10 @@ int lilypond_write(const Score *s, const char *path, int style) {
               "      \\new TabStaff { \\melody }\n    >>\n", f);
     } else if (style == 3) {
         fputs("    \\new TabStaff { \\melody }\n", f);
+    } else if (style == 5) {
+        fputs("    \\new Staff \\with { instrumentName = \"Voice\" } { \\clef treble \\melody }\n"
+              "    \\new PianoStaff \\with { instrumentName = \"Piano\" } <<\n"
+              "      \\new Staff { \\clef treble \\pianoRH }\n      \\new Staff { \\clef bass \\pianoLH }\n    >>\n", f);
     } else {
         fputs("    \\new Staff { \\clef treble \\melody }\n", f);
     }

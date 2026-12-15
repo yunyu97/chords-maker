@@ -37,7 +37,7 @@ void score_init(Score *s) {
 }
 
 void score_free(Score *s) {
-    free(s->notes); free(s->chords); free(s->mstart);
+    free(s->notes); free(s->chords); free(s->mstart); free(s->acc);
     for (int i = 0; i < s->npages; i++) free(s->page_pix[i]);
     memset(s, 0, sizeof *s);
 }
@@ -48,6 +48,17 @@ Note *score_add_note(Score *s) {
         s->notes = realloc(s->notes, s->capnotes * sizeof(Note));
     }
     Note *n = &s->notes[s->nnotes++];
+    memset(n, 0, sizeof *n);
+    n->box.page = -1;
+    return n;
+}
+
+Note *score_add_acc(Score *s) {
+    if (s->nacc == s->capacc) {
+        s->capacc = s->capacc ? s->capacc * 2 : 256;
+        s->acc = realloc(s->acc, s->capacc * sizeof(Note));
+    }
+    Note *n = &s->acc[s->nacc++];
     memset(n, 0, sizeof *n);
     n->box.page = -1;
     return n;
@@ -99,6 +110,7 @@ static int cmp_int(const void *a, const void *b) { return *(const int *)a - *(co
 void score_finish(Score *s) {
     qsort(s->notes, s->nnotes, sizeof(Note), cmp_note);
     qsort(s->chords, s->nchords, sizeof(ChordSym), cmp_chordsym);
+    qsort(s->acc, s->nacc, sizeof(Note), cmp_note);
     /* sort pitches high to low inside each note */
     for (int i = 0; i < s->nnotes; i++) {
         Note *n = &s->notes[i];
@@ -132,6 +144,8 @@ void score_finish(Score *s) {
 void score_transpose(Score *s, int semis) {
     for (int i = 0; i < s->nnotes; i++)
         for (int k = 0; k < s->notes[i].npitch; k++) s->notes[i].pitch[k] += semis;
+    for (int i = 0; i < s->nacc; i++)
+        for (int k = 0; k < s->acc[i].npitch; k++) s->acc[i].pitch[k] += semis;
     for (int i = 0; i < s->nchords; i++) {
         ScChord *c = &s->chords[i].chord;
         if (c->root >= 0) c->root = ((c->root + semis) % 12 + 12) % 12;

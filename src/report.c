@@ -34,6 +34,7 @@ void report_print(FILE *f, const Score *s, const Suggestion sg[NLEVELS], const G
             s->nmeasures, s->pickup ? " (with pickup)" : "", s->tempo);
     int nn = 0; for (int i = 0; i < s->nnotes; i++) if (s->notes[i].npitch) nn++;
     fprintf(f, "Notes:     %d notes, %d rests, %d printed chord symbols\n", nn, s->nnotes - nn, s->nchords);
+    if (s->nacc) fprintf(f, "Piano:     %d accompaniment chords/notes (used as harmony, not as the melody)\n", s->nacc);
     if (s->warnings[0]) fprintf(f, "Warnings:\n%s", s->warnings);
     if (shownotes) {
         int m = -1;
@@ -45,6 +46,14 @@ void report_print(FILE *f, const Score *s, const Suggestion sg[NLEVELS], const G
             fprintf(f, "/%g%s ", n->dur / (double)TPQ, n->tie_next ? "~" : "");
         }
         fprintf(f, "\n");
+        if (s->nacc) {
+            fprintf(f, "  piano part:");
+            for (int i = 0; i < s->nacc; i++) {
+                fprintf(f, " %g:", s->acc[i].start / (double)TPQ);
+                for (int j = 0; j < s->acc[i].npitch; j++) { char nm[8]; midi_name(s->acc[i].pitch[j], nm, fl); fprintf(f, "%s%s", j ? "+" : "", nm); }
+            }
+            fprintf(f, "\n");
+        }
         if (s->nchords) {
             fprintf(f, "  printed chords:");
             for (int i = 0; i < s->nchords; i++) { char nm[24]; chord_name(&s->chords[i].chord, nm, fl); fprintf(f, " %s@%g", nm, s->chords[i].start / (double)TPQ); }

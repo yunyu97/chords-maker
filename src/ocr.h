@@ -19,7 +19,7 @@ int ocr_best_class(const Bin *b, const int *labels, int x0, int y0, int x1, int 
 int ocr_chords_in_rect(const Bin *b, const Comp *c, int nc, const int *labels, int x0, int y0, int x1, int y1, int maxh, OcrWord *out, int max);
 
 /* chord names printed above a notation staff */
-int ocr_chord_symbols(const Bin *nb, const Comp *c, int nc, const int *labels, const Staff *st, OcrWord *out, int max);
+int ocr_chord_symbols(const Bin *nb, const Comp *c, int nc, const int *labels, const Staff *st, int y_limit, OcrWord *out, int max);
 /* numbered notation page; returns 1 if the page was read as jianpu */
 int jianpu_read_page(const Bin *b, int page, Score *s);
 /* a page of chord names (optionally with lyrics); returns 1 if chords were found */

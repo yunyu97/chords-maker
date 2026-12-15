@@ -54,6 +54,23 @@ static void keep_page(Score *s, const PageImage *im) {
     memcpy(s->page_pix[i], im->px, (size_t)im->w * im->h);
 }
 
+/* time at horizontal position x on a melody staff, interpolated between its anchors
+   (bar lines and note starts); -1 when the staff has none */
+static int x_to_tick(const Anchor *a, int n, int staff, double x) {
+    int lo = -1, hi = -1;   /* closest anchor at or left of x, and right of x */
+    for (int i = 0; i < n; i++) {
+        if (a[i].staff != staff) continue;
+        if (a[i].x <= x) { if (lo < 0 || a[i].x > a[lo].x || (a[i].x == a[lo].x && a[i].tick > a[lo].tick)) lo = i; }
+        else if (hi < 0 || a[i].x < a[hi].x) hi = i;
+    }
+    if (lo < 0 && hi < 0) return -1;
+    if (lo < 0) return a[hi].tick;
+    if (hi < 0) return a[lo].tick;
+    double f = (x - a[lo].x) / (a[hi].x - a[lo].x);
+    int t = a[lo].tick + (int)lround(f * (a[hi].tick - a[lo].tick));
+    return t - t % (TPQ / 4);   /* to the nearest sixteenth below */
+}
+
 /* tick of the event closest to x on a given staff, for placing chord symbols */
 typedef struct { int staff; double x; int tick; } EvTick;
 
@@ -65,6 +82,7 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
     s->key_tonic = -1;
     EvList lists[256]; int nl = 0;
     memset(lists, 0, sizeof lists);
+    static EvList acl[256]; int acl_of[256], nacl = 0;   /* accompaniment staves and their melody staff */
     StaffHeader hdr = {0, 0, 4, 4, 0};
     int any_staff = 0, any_tab = 0;
     /* chord symbols found above staves, kept with their staff list index and x */
@@ -139,6 +157,7 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
         Comp *oc; int *olabels;
         int onc = bin_components(&b, &oc, &olabels);
         group_systems(&nb, c, nc, st, ns);
+        if (getenv("SC_DEBUG")) { fprintf(stderr, "systems:"); for (int i = 0; i < ns; i++) fprintf(stderr, " %d", st[i].system); fprintf(stderr, "\n"); }
         Integral I = integral_make(&nb);
         TMARK("components+integral");
         for (int i = 0; i < ns && nl < 256; i++) {
@@ -166,29 +185,43 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
                 continue;
             }
             any_staff = 1;
-            if (!first_in_system) {
-                /* lower staves of a piano system: add their notes as harmony (voice 1) later */
-                EvList low = {0};
+            if (!first_in_system && nl > 0 && nacl < 256) {
+                /* lower staves of the system (the piano under a song, or a piano's left hand):
+                   an accompaniment part, placed in time against the melody staff above */
                 StaffHeader h2 = hdr;
-                read_notation_staff(&b, &nb, &I, c, nc, labels, &st[i], page, &h2, &low, 1);
-                /* attach the lowest note under each melody event as extra pitch evidence */
-                EvList *mel = &lists[nl - 1];
-                for (int a = 0; a < mel->n; a++) {
-                    Ev *e = &mel->e[a];
-                    if (e->barline || e->is_rest) continue;
-                    for (int k = 0; k < low.n; k++) {
-                        if (low.e[k].barline || low.e[k].is_rest) continue;
-                        if (fabs(low.e[k].x - e->x) < st[i].d * 1.5)
-                            for (int q = 0; q < low.e[k].npitch && e->npitch < SC_MAXPITCH; q++) e->pitch[e->npitch++] = low.e[k].pitch[q];
+                memset(&acl[nacl], 0, sizeof acl[nacl]);
+                double ta0 = tnow();
+                read_notation_staff(&b, &nb, &I, c, nc, labels, &st[i], page, &h2, &acl[nacl], 1);
+                /* bar lines run through the whole system: copy ones the melody staff missed */
+                {
+                    EvList *mel = &lists[nl - 1];
+                    for (int k = 0; k < acl[nacl].n; k++) {
+                        const Ev *bar = &acl[nacl].e[k];
+                        if (!bar->barline) continue;
+                        int have = 0, pos = mel->n;
+                        for (int m = 0; m < mel->n; m++) {
+                            if (mel->e[m].barline && fabs(mel->e[m].x - bar->x) < 1.2 * st[i].d) have = 1;
+                            if (pos == mel->n && mel->e[m].x > bar->x) pos = m;
+                        }
+                        if (have || pos == 0) continue;   /* nothing before it: the start of the system */
+                        Ev nb2 = *bar; nb2.final_bar = 0;
+                        evlist_add(mel, nb2);
+                        memmove(&mel->e[pos + 1], &mel->e[pos], sizeof(Ev) * (mel->n - 1 - pos));
+                        mel->e[pos] = nb2;
                     }
                 }
-                free(low.e);
+                if (getenv("SC_TIME")) fprintf(stderr, "    piano staff %.3f s\n", tnow() - ta0);
+                acl_of[nacl++] = nl - 1;
                 continue;
             }
+            double tr0 = tnow();
             read_notation_staff(&b, &nb, &I, c, nc, labels, &st[i], page, &hdr, &lists[nl], nl > 0);
+            double tr1 = tnow();
             /* chord symbols above the staff */
             OcrWord words[64];
-            int nw = ocr_chord_symbols(&b, oc, onc, olabels, &st[i], words, 64);
+            int ylim = i > 0 ? (int)(st[i - 1].y[st[i - 1].nlines - 1] + 1.5 * st[i - 1].d) : 0;
+            int nw = ocr_chord_symbols(&b, oc, onc, olabels, &st[i], ylim, words, 64);
+            if (getenv("SC_TIME")) fprintf(stderr, "    melody staff %.3f s, chord names %.3f s\n", tr1 - tr0, tnow() - tr1);
             for (int k = 0; k < nw && nsym < 512; k++) {
                 syms[nsym].list = nl; syms[nsym].x = words[k].x0; syms[nsym].c = words[k].chord;
                 snprintf(syms[nsym].text, sizeof syms[nsym].text, "%s", words[k].text);
@@ -207,30 +240,31 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
     if (nl > 0) {
         s->src = any_staff ? SRC_STAFF : SRC_TAB;
         if (any_tab && any_staff) s->src = SRC_TAB;
-        events_to_score(s, lists, nl, &hdr);
-        /* place chord symbols at the tick of the nearest event on their staff */
-        /* rebuild ticks: walk the lists the same way events_to_score did */
-        int ni = 0;
-        for (int l = 0; l < nl; l++) {
-            int first_note = ni;
-            int cnt = 0;
-            for (int i = 0; i < lists[l].n; i++) if (!lists[l].e[i].barline) cnt++;
-            /* notes of list l are s->notes[first_note .. first_note+cnt) unless clipped; match by box */
-            for (int k = 0; k < nsym; k++) {
-                if (syms[k].list != l) continue;
-                int best = -1; double bd = 1e9;
-                for (int n = first_note; n < s->nnotes && n < first_note + cnt + 4; n++) {
-                    if (s->notes[n].box.page != syms[k].box.page) continue;
-                    double dx = fabs(s->notes[n].box.x - syms[k].x);
-                    if (dx < bd) { bd = dx; best = n; }
-                }
-                if (best < 0) continue;
-                ChordSym *cs = score_add_chord(s);
-                cs->start = s->notes[best].start; cs->chord = syms[k].c; cs->box = syms[k].box;
-                snprintf(cs->text, sizeof cs->text, "%s", syms[k].text);
-            }
-            ni += cnt;
+        Anchor *anc = NULL; int nanc = 0;
+        events_to_score(s, lists, nl, &hdr, &anc, &nanc);
+        /* chord symbols: the time at their x position on their staff */
+        for (int k = 0; k < nsym; k++) {
+            int t = x_to_tick(anc, nanc, syms[k].list, syms[k].x + 12);
+            if (t < 0) continue;
+            ChordSym *cs = score_add_chord(s);
+            cs->start = t; cs->chord = syms[k].c; cs->box = syms[k].box;
+            snprintf(cs->text, sizeof cs->text, "%s", syms[k].text);
         }
+        /* accompaniment: each event at the time of its x position on the melody staff */
+        for (int a2 = 0; a2 < nacl; a2++) {
+            for (int i = 0; i < acl[a2].n; i++) {
+                const Ev *e = &acl[a2].e[i];
+                if (e->barline || e->is_rest || !e->npitch) continue;
+                int t = x_to_tick(anc, nanc, acl_of[a2], e->x);
+                if (t < 0) continue;
+                Note *n = score_add_acc(s);
+                n->start = t; n->dur = e->dur > 0 ? e->dur : TPQ; n->box = e->box;
+                n->npitch = e->npitch;
+                for (int k = 0; k < e->npitch; k++) n->pitch[k] = e->pitch[k];
+            }
+            free(acl[a2].e);
+        }
+        free(anc);
         score_finish(s);
     } else if (s->nnotes || s->nchords) {
         score_finish(s);

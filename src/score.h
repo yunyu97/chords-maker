@@ -74,6 +74,8 @@ typedef struct {
 
     Note *notes; int nnotes, capnotes;
     ChordSym *chords; int nchords, capchords;   /* chord symbols printed in the source */
+    Note *acc; int nacc, capacc;                /* accompaniment (e.g. the piano under a song):
+                                                   harmony evidence and optional playback, never the melody */
     int *mstart; int nmeasures, capm;           /* tick where each measure starts */
     int end_tick;
 
@@ -88,6 +90,7 @@ void score_init(Score *s);
 void score_free(Score *s);
 Note *score_add_note(Score *s);
 ChordSym *score_add_chord(Score *s);
+Note *score_add_acc(Score *s);
 void score_add_measure(Score *s, int tick);
 void score_finish(Score *s);   /* sort, fix measures, resolve ties, compute end */
 int  score_measure_len(const Score *s);

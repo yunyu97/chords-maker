@@ -382,11 +382,13 @@ static int words_to_chords_line(const Bin *b, const int *labels, Glyph *g, int n
 
 #define CHORD_MAXCOST 26.0f
 
-int ocr_chord_symbols(const Bin *nb, const Comp *c, int nc, const int *labels, const Staff *st, OcrWord *out, int max) {
+int ocr_chord_symbols(const Bin *nb, const Comp *c, int nc, const int *labels, const Staff *st, int y_limit, OcrWord *out, int max) {
     if (!ocr_init()) return 0;
     double d = st->d;
-    int y0 = (int)(st->y[0] - 7.0 * d), y1 = (int)(st->y[0] - 0.4 * d);
-    if (y0 < (int)st->lo - (int)(2 * d)) y0 = (int)st->lo - (int)(2 * d);
+    /* chord names (often with fretboard diagrams under them) can sit high above the melody
+       staff; look up to just below the previous system */
+    int y0 = (int)(st->y[0] - 12.0 * d), y1 = (int)(st->y[0] - 0.4 * d);
+    if (y0 < y_limit) y0 = y_limit;
     if (y0 < 0) y0 = 0;
     Glyph *g = malloc(sizeof(Glyph) * 512);
     int n = collect_glyphs(c, nc, st->x0 - (int)d, y0, st->x1 + (int)(2 * d), y1, 0, (int)(3.5 * d), g, 512, NULL);

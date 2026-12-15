@@ -127,6 +127,8 @@ static void erase_line(Bin *b, double yc, int t, int x0, int x1, int limit) {
         int acc = 0, p90 = t + 1;
         for (int k = 0; k < 64; k++) { acc += hist[k]; if (acc >= 0.9 * tot) { p90 = k; break; } }
         limit = p90 > t + 1 ? p90 : t + 1;
+        /* never as thick as a beam (about half a staff space): a beam lying on a line must survive */
+        if (limit > t + 2) limit = t + 2;
     }
     for (int x = x0; x <= x1; x++) {
         for (int y = ya; y <= yb; y++) {
@@ -168,12 +170,36 @@ void group_systems(const Bin *nb, const Comp *c, int nc, Staff *st, int n) {
             const Comp *q = &c[k];
             int wq = q->x1 - q->x0 + 1;
             if (wq > a->d * 1.2) continue;
-            if (q->y0 <= a->y[a->nlines - 1] - a->d && q->y1 >= b->y[0] + b->d && q->x0 > a->x0 + 2 * a->d) {
-                /* a solid vertical stroke crossing the gap between the staves */
+            if (q->y0 <= a->y[a->nlines - 1] - a->d && q->y1 >= b->y[0] + b->d && q->x0 > a->x0 - 2 * a->d && q->x1 < a->x1 + a->d
+                && q->area > 0.6 * wq * (q->y1 - q->y0 + 1)) {
+                /* a solid vertical stroke crossing the gap between the staves: a bar line drawn
+                   through both, or the system line at the left that joins a voice to its piano */
                 joined = 1;
             }
         }
         if (joined) st[i + 1].system = st[i].system;
+    }
+    /* fallback: when the page shows a regular layout (e.g. voice + two piano staves), join
+       left-over staves the same way if they are as close together as inside the others */
+    int size[64] = {0}, maxgap = 0, cnt[8] = {0};
+    for (int i = 0; i < n && i < 64; i++) size[st[i].system]++;
+    for (int i = 0; i + 1 < n; i++)
+        if (st[i + 1].system == st[i].system) {
+            int g = (int)(st[i + 1].y[0] - st[i].y[st[i].nlines - 1]);
+            if (g > maxgap) maxgap = g;
+        }
+    for (int i = 0; i < n && i < 64; i++) if (size[i] >= 2 && size[i] < 8) cnt[size[i]]++;
+    int G = 0; for (int k = 2; k < 8; k++) if (cnt[k] > (G ? cnt[G] : 0)) G = k;
+    if (G >= 2 && maxgap > 0) {
+        for (int i = 0; i + 1 < n; i++) {
+            if (st[i + 1].system == st[i].system) continue;
+            int a = st[i].system, b = st[i + 1].system;
+            int sa = 0, sb = 0;
+            for (int k = 0; k < n; k++) { if (st[k].system == a) sa++; if (st[k].system == b) sb++; }
+            int g = (int)(st[i + 1].y[0] - st[i].y[st[i].nlines - 1]);
+            if (sa + sb <= G && sa < G && g <= maxgap * 1.15 && abs(st[i].x0 - st[i + 1].x0) < 3 * st[i].d)
+                for (int k = 0; k < n; k++) if (st[k].system == b) st[k].system = a;
+        }
     }
 }
 
@@ -283,6 +309,7 @@ typedef struct {
     int acc;           /* accidental in front: 1 sharp, -1 flat, 2 natural, 0 none */
     int label;
     int used;
+    int dotx;          /* x of the last augmentation dot (pieces of one dot are counted once) */
 } Head;
 
 static int head_cmp(const void *a, const void *b) {
@@ -330,7 +357,7 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
         if (q->x0 > st->x0 + 5 * d) break;
         int hq = q->y1 - q->y0 + 1;
         if (q->x1 <= st->x0 + 0.3 * d || hq > 8.5 * d) continue;   /* system brackets and braces */
-        if (hq >= 3.0 * d && q->x1 - q->x0 < 3 * d) {
+        if (hq >= 2.5 * d && q->x1 - q->x0 < 3 * d) {
             if (hq >= 5.0 * d) clef = 0;
             else if (q->y0 < top + 0.6 * d && q->y1 < bot) clef = 1;
             else clef = 2;
@@ -342,7 +369,17 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
                 if (r == q || r->x0 > q->x1 + 0.8 * d || r->x1 < q->x0 - 0.2 * d) continue;
                 if (r->y1 - r->y0 > 2.5 * d) continue;
                 taken[mine[j]] = 1;
-                if (r->y0 > q->y1 - 0.6 * d && r->y1 - r->y0 > 0.4 * d) octave_shift = -12;  /* 8 below */
+                Comp *hl; int nholes = 0;
+                if (r->y0 > q->y1 - 0.6 * d && r->y1 - r->y0 > 0.4 * d) {
+                    /* a real "8" has loops; the clef's own tail (cut off by line removal) has none */
+                    int nh = bin_holes(orig, r->x0, r->y0, r->x1, r->y1, &hl);
+                    for (int h = 0; h < nh; h++) if (hl[h].area >= 2) nholes++;
+                    free(hl);
+                }
+                if (nholes >= 1) {
+                    octave_shift = -12;  /* 8 below */
+                    if (dbg()) fprintf(stderr, "  clef 8 below: comp %d,%d %dx%d (clef %d,%d %dx%d)\n", r->x0, r->y0, r->x1 - r->x0 + 1, r->y1 - r->y0 + 1, q->x0, q->y0, q->x1 - q->x0 + 1, q->y1 - q->y0 + 1);
+                }
                 if (r->x1 > hdr_end) hdr_end = r->x1;
             }
             break;
@@ -445,15 +482,28 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
             int l, r, t, bb;
             int W = hrun_len(nb, (int)cx, (int)cy, &l, &r);
             int H = vrun_len(nb, (int)cx, (int)cy, &t, &bb);
-            if (W < 0.9 * d || W > 2.2 * d || H < 0.65 * d || H > 1.35 * d) {
+            /* a chord stacked in thirds is one tall blob: split it into heads one staff
+               space apart */
+            int nstack = 1;
+            if (W >= 0.9 * d && W <= 2.2 * d && H > 1.35 * d && H <= 5.2 * d) {
+                nstack = (int)lround((H + 0.05 * d) / d);
+                if (nstack < 2) nstack = 2;
+            }
+            if (nstack == 1 && (W < 0.9 * d || W > 2.2 * d || H < 0.65 * d || H > 1.35 * d)) {
                 if (dbg() > 1) fprintf(stderr, "  reject head at %.0f,%.0f W=%.2f H=%.2f\n", cx, cy, W / d, H / d);
                 continue;
             }
-            if (nhd == caph) { caph = caph ? caph * 2 : 64; heads = realloc(heads, caph * sizeof(Head)); }
-            Head *hd = &heads[nhd++];
-            memset(hd, 0, sizeof *hd);
-            hd->cx = cx; hd->cy = (t + bb) / 2.0; hd->w = W > 1.6 * d ? (int)(1.25 * d) : W; hd->h = H;
-            hd->label = labels[(size_t)(int)hd->cy * nb->w + (int)cx];
+            for (int k = 0; k < nstack; k++) {
+                double hy = nstack == 1 ? (t + bb) / 2.0 : t + (k + 0.5) * (double)H / nstack;
+                int dup = 0;
+                for (int j = 0; j < nhd; j++) if (fabs(heads[j].cx - cx) < 0.5 * d && fabs(heads[j].cy - hy) < 0.4 * d) dup = 1;
+                if (dup) continue;
+                if (nhd == caph) { caph = caph ? caph * 2 : 64; heads = realloc(heads, caph * sizeof(Head)); }
+                Head *hd = &heads[nhd++];
+                memset(hd, 0, sizeof *hd);
+                hd->cx = cx; hd->cy = hy; hd->w = W > 1.6 * d ? (int)(1.25 * d) : W; hd->h = nstack == 1 ? H : (int)d;
+                hd->label = labels[(size_t)(int)hd->cy * nb->w + (int)cx];
+            }
         }
     free(stack); free(cand);
     /* ---- hollow noteheads (half and whole notes) */
@@ -507,7 +557,7 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
             Comp *o = &holes[i];
             if (o->area <= 0) continue;
             int hw2 = o->x1 - o->x0 + 1, hh2 = o->y1 - o->y0 + 1;
-            if (dbg() > 2 && o->x0 > 540 && o->x0 < 660) fprintf(stderr, "   raw hole %d,%d %dx%d\n", o->x0, o->y0, hw2, hh2);
+            if (dbg() > 2 && o->y0 > 1560 && o->y0 < 1680) fprintf(stderr, "   raw hole %d,%d %dx%d\n", o->x0, o->y0, hw2, hh2);
             if (hw2 < 0.2 * d || hw2 > 1.2 * d || hh2 < 0.15 * d || hh2 > 0.9 * d) continue;
             int hx = (o->x0 + o->x1) / 2, hy = (o->y0 + o->y1) / 2;
             /* measure the ring in the staff-free image, from the hole centre row */
@@ -538,6 +588,70 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
             for (int x = L; x <= R && !hd->label; x++) hd->label = labels[(size_t)hy * nb->w + x];
         }
         free(holes);
+    }
+    /* stem-first fallback for hollow heads whose thin rim touches a staff line (common in
+       scans): the inside then leaks into the staff space and is no enclosed hole. Look for
+       stems with no head at either end and test that end for a ring-shaped head. */
+    {
+        int lim_stem = (int)(2.8 * d);
+        int seen_x[512], seen_t[512], nseen = 0;
+        for (int x = (int)hdr_end; x <= xhi; x++) {
+            int y = (int)(top - 3 * d); if (y < ylo) y = ylo;
+            int yend = (int)(bot + 3 * d); if (yend > yhi) yend = yhi;
+            while (y <= yend) {
+                if (!BIN(nb, x, y)) { y++; continue; }
+                int t, b2; int len = vrun_len(nb, x, y, &t, &b2);
+                y = b2 + 1;
+                if (len < lim_stem || len > 5 * d) continue;
+                /* thin: a stem, not a bar line part of a wide symbol */
+                int wl, wr; hrun_len(nb, x, (t + b2) / 2, &wl, &wr);
+                if (wr - wl + 1 > 0.35 * d) continue;
+                /* handle each stem once: skip runs next to a stem already tested */
+                int seen = 0;
+                for (int q = 0; q < nseen; q++) if (abs(seen_x[q] - x) <= 0.5 * d && abs(seen_t[q] - t) < d) seen = 1;
+                if (seen) continue;
+                if (nseen < 512) { seen_x[nseen] = x; seen_t[nseen] = t; nseen++; }
+                for (int end = 0; end < 2; end++) {
+                    /* end 0: stem down, head at the top, right of the stem; end 1: stem up, head at the bottom, left */
+                    double hx0 = end == 0 ? x + 1 : x - 1.35 * d, hx1 = end == 0 ? x + 1.35 * d : wr - 1;
+                    double hy0 = end == 0 ? t - 0.45 * d : b2 - 0.75 * d, hy1 = end == 0 ? t + 0.75 * d : b2 + 0.45 * d;
+                    double cx = (hx0 + hx1) / 2, cy = (hy0 + hy1) / 2;
+                    int have = 0;
+                    for (int i = 0; i < nhd; i++) if (fabs(heads[i].cx - cx) < 0.9 * d && fabs(heads[i].cy - cy) < 0.9 * d) have = 1;
+                    if (have) continue;
+                    /* ink of the ring, ignoring staff-line rows */
+                    int ink = 0, tot = 0;
+                    for (int yy = (int)hy0; yy <= (int)hy1; yy++) {
+                        int online = 0;
+                        for (int k = 0; k < 5; k++) if (fabs(yy - st->y[k]) <= st->t / 2.0 + 1) online = 1;
+                        if (online) continue;
+                        for (int xx = (int)hx0; xx <= (int)hx1; xx++) { tot++; ink += bin_get(orig, xx, yy); }
+                    }
+                    if (tot == 0) continue;
+                    double fr = (double)ink / tot;
+                    if (dbg() > 2) fprintf(stderr, "   stem x=%d %d..%d end %d box ink %.2f\n", x, t, b2, end, fr);
+                    if (fr < 0.3 || fr > 0.8) continue;
+                    /* a ring: rows through the middle go ink-white-ink */
+                    int ringrows = 0;
+                    for (int yy = (int)(cy - 0.2 * d); yy <= (int)(cy + 0.2 * d); yy++) {
+                        int runs = 0, in = 0;
+                        for (int xx = (int)hx0; xx <= (int)hx1; xx++) { int v = bin_get(orig, xx, yy); if (v && !in) runs++; in = v; }
+                        if (runs >= 2) ringrows++;
+                    }
+                    if (ringrows < 2) continue;
+                    /* not a flag: a flag keeps going along the stem beyond the head zone */
+                    double fy0 = end == 0 ? t + 0.9 * d : b2 - 1.7 * d, fy1 = end == 0 ? t + 1.7 * d : b2 - 0.9 * d;
+                    int fl = box_ink(nb, (int)hx0 + 2, (int)fy0, (int)hx1, (int)fy1);
+                    if (fl > 0.12 * (hx1 - hx0) * (fy1 - fy0)) continue;
+                    if (nhd == caph) { caph = caph ? caph * 2 : 64; heads = realloc(heads, caph * sizeof(Head)); }
+                    Head *hd = &heads[nhd++];
+                    memset(hd, 0, sizeof *hd);
+                    hd->cx = cx; hd->cy = cy; hd->w = (int)(1.3 * d); hd->h = (int)(0.95 * d); hd->hollow = 1;
+                    hd->label = labels[(size_t)((t + b2) / 2) * nb->w + x];
+                    if (dbg() > 1) fprintf(stderr, "  ring head at stem end %.0f,%.0f (ink %.2f)\n", cx, cy, fr);
+                }
+            }
+        }
     }
     qsort(heads, nhd, sizeof(Head), head_cmp);
     /* the same hollow head can be found in both images */
@@ -607,9 +721,38 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
                     else { in = 0; gap++; }
                 }
                 if (cnt > maxc) maxc = cnt;
+                if (dbg() > 2) fprintf(stderr, "   beams head %.0f side %d x=%d y %d..%d -> %d\n", hd->cx, side, x, y0, y1, cnt);
             }
             hd->beams = maxc > 4 ? 4 : maxc;
         }
+    }
+    /* a whole note (hollow, no stem) has a wide oval head with a wide hole; the blob of an
+       eighth rest in some fonts also encloses a small hole, so narrow stemless rings are dropped */
+    {
+        int k2 = 0;
+        for (int i = 0; i < nhd; i++) {
+            if (heads[i].hollow && !heads[i].stem && heads[i].w < 1.4 * d) {
+                if (dbg() > 1) fprintf(stderr, "  narrow stemless ring dropped at %.0f,%.0f (w=%.2f)\n", heads[i].cx, heads[i].cy, heads[i].w / d);
+                continue;
+            }
+            heads[k2++] = heads[i];
+        }
+        nhd = k2;
+    }
+    /* a filled notehead always has a stem: a stemless "head" is the thick middle of a
+       quarter rest or of a clef, so it is dropped (it can then be read as a rest) */
+    {
+        int k2 = 0;
+        for (int i = 0; i < nhd; i++) {
+            if (!heads[i].hollow && !heads[i].stem) {
+                int shared = 0;   /* a chord note can share its stem with a neighbour */
+                for (int j = 0; j < nhd; j++)
+                    if (j != i && heads[j].stem && fabs(heads[j].cx - heads[i].cx) < 1.3 * d && fabs(heads[j].cy - heads[i].cy) < 1.6 * d) shared = 1;
+                if (!shared) { if (dbg() > 1) fprintf(stderr, "  stemless filled head dropped at %.0f,%.0f\n", heads[i].cx, heads[i].cy); continue; }
+            }
+            heads[k2++] = heads[i];
+        }
+        nhd = k2;
     }
     /* ---- dots, accidentals in front of heads */
     for (int k = 0; k < nm; k++) {
@@ -617,11 +760,14 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
         if (taken[mine[k]]) continue;
         int w = q->x1 - q->x0 + 1, h = q->y1 - q->y0 + 1;
         double qx = (q->x0 + q->x1) / 2.0, qy = (q->y0 + q->y1) / 2.0;
-        if (w >= 0.2 * d && w <= 0.75 * d && h >= 0.2 * d && h <= 0.75 * d && q->area >= 0.5 * w * h) {
-            /* augmentation dot: right of a head (skip staccato dots above/below) */
+        if (w >= 0.1 * d && w <= 0.75 * d && h >= 0.2 * d && h <= 0.75 * d && q->area >= 0.5 * w * h) {
+            /* augmentation dot: right of a head (skip staccato dots above/below); a dot cut
+               in two by line removal is counted once */
             for (int i = nhd - 1; i >= 0; i--) {
                 Head *hd = &heads[i];
                 if (qx > hd->cx + 0.5 * hd->w && qx < hd->cx + 0.5 * hd->w + 1.6 * d + (hd->stem == 1 && hd->beams ? 0.6 * d : 0) && fabs(qy - hd->cy) < 0.8 * d) {
+                    if (hd->dots && fabs(qx - hd->dotx) < 0.35 * d) { taken[mine[k]] = 1; break; }
+                    hd->dotx = (int)qx;
                     if (hd->dots < 2) hd->dots++;
                     taken[mine[k]] = 1;
                     break;
@@ -685,6 +831,15 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
             int xs = q->x0 + (int)(0.25 * (q->x1 - q->x0));
             for (int y = q->y0; y <= q->y1; y++) { int v = BIN(nb, xs, y); if (v && !in) blobs++; in = v; }
             dur = (w > 1.15 && blobs >= 2) ? TPQ / 4 : TPQ;
+            /* some fonts draw a tall eighth rest whose blob encloses a small hole near the
+               top; a quarter rest is a solid zig-zag without one */
+            if (dur == TPQ) {
+                Comp *hl; int nh = bin_holes(orig, q->x0, q->y0, q->x1, q->y0 + (q->y1 - q->y0) / 2, &hl);
+                int holes = 0;
+                for (int k = 0; k < nh; k++) if (hl[k].area >= 3) holes++;
+                free(hl);
+                if (holes) dur = blobs >= 2 && w > 1.15 ? TPQ / 4 : TPQ / 2;
+            }
         } else if (h >= 1.4 && h < 2.2 && w >= 0.6 && w <= 1.4) dur = TPQ / 2;
         else if (h > 3.4 && h <= 4.6 && w >= 0.9 && w <= 1.9) dur = TPQ / 8;
         if (!dur) {
@@ -814,7 +969,9 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
         }
     }
     if (dbg()) {
-        fprintf(stderr, "  %d heads, %d rests, %d bars, %d arcs\n", nhd, nrest, nbar, narc);
+        fprintf(stderr, "  %d heads, %d rests, %d bars, %d arcs; bars at", nhd, nrest, nbar, narc);
+        for (int i = 0; i < nbar; i++) fprintf(stderr, " %.0f", barx[i]);
+        fprintf(stderr, "\n");
         for (int i = 0; i < nhd; i++) fprintf(stderr, "   head x=%.0f y=%.0f step=%d hollow=%d stem=%d beams=%d dots=%d acc=%d\n",
             heads[i].cx, heads[i].cy, heads[i].step, heads[i].hollow, heads[i].stem, heads[i].beams, heads[i].dots, heads[i].acc);
     }
@@ -826,7 +983,15 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
 
 static int ev_is_note(const Ev *e) { return !e->barline; }
 
-void events_to_score(Score *s, EvList *staves, int nstaves, const StaffHeader *hdr) {
+static void add_anchor(Anchor **a, int *n, int *cap, int staff, double x, int tick) {
+    if (!a) return;
+    if (*n == *cap) { *cap = *cap ? *cap * 2 : 256; *a = realloc(*a, sizeof(Anchor) * *cap); }
+    (*a)[*n].staff = staff; (*a)[*n].x = x; (*a)[*n].tick = tick; (*n)++;
+}
+
+void events_to_score(Score *s, EvList *staves, int nstaves, const StaffHeader *hdr, Anchor **anchors, int *nanchors) {
+    int acap = 0;
+    if (anchors) { *anchors = NULL; *nanchors = 0; }
     /* split into measures: a measure is the events between bar lines; the end of a
        staff also ends a measure unless the music continues (LilyPond breaks at bar lines) */
     typedef struct { int first, last, staff; int total; } Meas;
@@ -899,10 +1064,19 @@ void events_to_score(Score *s, EvList *staves, int nstaves, const StaffHeader *h
         if (tot != ml && !(i == 0 && s->pickup) && !(i == nm - 1) && !(notes == 1 && tot == TPQ * 4))
             score_warn(s, "measure %d: notes add up to %g beats instead of %g", i + 1, tot / (double)TPQ, ml / (double)TPQ);
         score_add_measure(s, tick);
+        {
+            /* bar lines around this measure as time anchors */
+            int f = M[i].first, la = M[i].last;
+            double xs = (f > 0 && l->e[f - 1].barline) ? l->e[f - 1].x : l->e[f].x - 30;
+            double xe = (la + 1 < l->n && l->e[la + 1].barline && l->e[la + 1].x > 0) ? l->e[la + 1].x : l->e[la].x + 60;
+            add_anchor(anchors, nanchors, &acap, M[i].staff, xs, tick);
+            add_anchor(anchors, nanchors, &acap, M[i].staff, xe, tick + len);
+        }
         int t = tick;
         for (int j = M[i].first; j <= M[i].last; j++) {
             Ev *e = &l->e[j];
             if (!ev_is_note(e)) continue;
+            if (!(e->is_rest && e->whole_rest)) add_anchor(anchors, nanchors, &acap, M[i].staff, e->x, t);
             int dur = e->dur;
             if (e->is_rest && e->whole_rest && notes == 1) dur = len;
             if (t + dur > tick + len && len >= ml) dur = tick + len - t;   /* overfull measure: clip */

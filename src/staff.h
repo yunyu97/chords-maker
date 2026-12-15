@@ -45,7 +45,11 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
 /* reads one TAB staff: events with pitches (rhythm from stems if present, else from spacing) */
 int read_tab_staff(const Bin *orig, const Bin *nb, const Comp *c, int nc, const Staff *st, int page, EvList *out);
 
-/* turn events into the score: measures, time signature, pickup */
-void events_to_score(Score *s, EvList *staves, int nstaves, const StaffHeader *hdr);
+/* horizontal position -> score time on a melody staff (bar lines and note starts) */
+typedef struct { int staff; double x; int tick; } Anchor;
+
+/* turn events into the score: measures, time signature, pickup.
+ * anchors (optional) receives x -> tick pairs for each staff, used to place an accompaniment. */
+void events_to_score(Score *s, EvList *staves, int nstaves, const StaffHeader *hdr, Anchor **anchors, int *nanchors);
 
 #endif

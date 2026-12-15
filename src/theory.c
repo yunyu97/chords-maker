@@ -59,6 +59,8 @@ void theory_detect_key(Score *s, int force) {
         else if (beat && (n->start - (m < s->nmeasures ? s->mstart[m] : 0)) % beat == 0) w *= 1.2;
         for (int k = 0; k < n->npitch; k++) h[n->pitch[k] % 12] += w / (k ? 2.0 : 1.0);
     }
+    for (int i = 0; i < s->nacc; i++)
+        for (int k = 0; k < s->acc[i].npitch; k++) h[s->acc[i].pitch[k] % 12] += 0.4 * s->acc[i].dur / TPQ;
     for (int i = 0; i < s->nchords; i++) {
         int pcs[8], np = chord_pcs(&s->chords[i].chord, pcs);
         for (int k = 0; k < np; k++) h[pcs[k]] += k == 0 ? 2.0 : 1.0;
@@ -151,6 +153,23 @@ static int build_segments(const Score *s, int grain, Seg **out) {
                 g->total += wk;
             }
             if (nt->npitch > 1) g->bass[lowest % 12] += w;
+        }
+    }
+    /* the accompaniment (piano under a song) is harmony evidence: every pitch counts a little,
+       low notes count as the bass */
+    for (int i = 0; i < s->nacc; i++) {
+        const Note *nt = &s->acc[i];
+        for (int j = 0; j < n; j++) {
+            Seg *g = &sg[j];
+            int a = nt->start > g->start ? nt->start : g->start;
+            int b = nt->start + nt->dur < g->start + g->len ? nt->start + nt->dur : g->start + g->len;
+            if (b <= a) continue;
+            double w = (double)(b - a) / TPQ * (nt->start <= g->start ? 0.8 : 0.5);
+            for (int k = 0; k < nt->npitch; k++) {
+                g->w[nt->pitch[k] % 12] += w * 0.55;
+                g->total += w * 0.55;
+                if (nt->pitch[k] < 57) g->bass[nt->pitch[k] % 12] += w * 0.8;
+            }
         }
     }
     /* printed chord symbols: the one in effect over most of the segment */

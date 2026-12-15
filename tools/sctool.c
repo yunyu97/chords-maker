@@ -210,8 +210,8 @@ static int do_check(const char *path) {
     FILE *f = fopen(path, "r");
     if (!f) return 1;
     char line[2048];
-    const char *kinds[] = {"staff", "staff(scan)", "staff(pdf)", "staff(+chords)", "tab(staff+tab)", "tab(tab)", "jianpu", "jianpu(font2)", "jianpu(scan)", "chords"};
-    double sum[10] = {0}, pr[10] = {0}, prt[10] = {0}; int cnt[10] = {0}, fails = 0;
+    const char *kinds[] = {"staff", "staff(scan)", "staff(pdf)", "staff(+chords)", "staff(+piano)", "tab(staff+tab)", "tab(tab)", "jianpu", "jianpu(font2)", "jianpu(scan)", "chords"};
+    double sum[11] = {0}, pr[11] = {0}, prt[11] = {0}; int cnt[11] = {0}, fails = 0;
     while (fgets(line, sizeof line, f)) {
         char label[128], type[32], ok[8]; int na, nb, pc, dc, bc, k, t, m, p, pt;
         if (sscanf(line, "%127s %31s %7s %d %d %d %d %d %d %d %d %d %d", label, type, ok, &na, &nb, &pc, &dc, &bc, &k, &t, &m, &p, &pt) != 13) continue;
@@ -219,7 +219,7 @@ static int do_check(const char *path) {
         char kind[64];
         snprintf(kind, sizeof kind, "%s%s", type, suf ? suf : "");
         int ki = -1;
-        for (int i = 0; i < 10; i++) if (!strcmp(kinds[i], kind)) ki = i;
+        for (int i = 0; i < 11; i++) if (!strcmp(kinds[i], kind)) ki = i;
         if (ki < 0) continue;
         if (strcmp(ok, "ok")) fails++;
         double v = !strcmp(type, "chords") ? (pt ? (double)p / pt : 0) : !strcmp(kind, "tab(tab)") ? (double)pc / na : (double)bc / na;
@@ -228,7 +228,7 @@ static int do_check(const char *path) {
     }
     fclose(f);
     int bad = 0;
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < 11; i++) {
         if (!cnt[i]) continue;
         double mean = sum[i] / cnt[i];
         int gated = !strstr(kinds[i], "scan");

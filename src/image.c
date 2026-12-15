@@ -41,7 +41,11 @@ static int load_pdf(const char *path, PageImage *pages, int maxp, int dpi, char 
     for (int i = 0; i < n && got < maxp; i++) {
         FPDF_PAGE page = FPDF_LoadPage(doc, i);
         if (!page) continue;
-        int w = (int)(FPDF_GetPageWidthF(page) * dpi / 72.0f), h = (int)(FPDF_GetPageHeightF(page) * dpi / 72.0f);
+        /* render at the requested dpi, but no wider than an A4 page at 300 dpi: some PDFs
+           have huge pages (scans stored at poster size) that would make 100+ megapixel images */
+        double sc = dpi / 72.0, pw = FPDF_GetPageWidthF(page), ph = FPDF_GetPageHeightF(page);
+        if (pw * sc > 2600) sc = 2600 / pw;
+        int w = (int)(pw * sc), h = (int)(ph * sc);
         FPDF_BITMAP bmp = FPDFBitmap_Create(w, h, 0);
         FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xFFFFFFFF);
         FPDF_RenderPageBitmap(bmp, page, 0, 0, w, h, 0, FPDF_ANNOT | FPDF_GRAYSCALE);

@@ -235,7 +235,7 @@ int jianpu_read_page(const Bin *b, int page, Score *s) {
     /* ties between equal notes: thin arcs above the row */
     StaffHeader hdr = {fifths_of_major(tonic), 1, ts_num ? ts_num : 4, ts_den ? ts_den : 4, ts_num > 0};
     s->src = SRC_JIANPU;
-    events_to_score(s, &ev, 1, &hdr);
+    events_to_score(s, &ev, 1, &hdr, NULL, NULL);
     if (have_key) { s->key_fifths = fifths_of_major(tonic); }
     /* chord names above the rows */
     for (int r = 0; r < nrow; r++) {

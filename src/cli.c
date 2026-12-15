@@ -31,6 +31,7 @@ static void usage(void) {
          "  --wav FILE           render the playback to a WAV file\n"
          "  --play               play the melody (and chords with --with-chords)\n"
          "  --with-chords        include the guitar chords when playing / rendering\n"
+         "  --with-piano         include the score's piano accompaniment (if it has one) with the melody\n"
          "  --sf2 FILE           piano SoundFont to use\n"
          "  --tempo BPM          override the tempo\n"
          "  --json FILE          write the result as JSON (used by the test suite)\n");
@@ -38,7 +39,7 @@ static void usage(void) {
 
 int main(int argc, char **argv) {
     const char *in = NULL, *midi = NULL, *mxl = NULL, *abc = NULL, *wav = NULL, *sf2 = NULL, *json = NULL;
-    int level = -1, grain = GRAIN_AUTO, diagrams = 0, shownotes = 0, play = 0, withchords = 0, transpose = 0, tempo = 0;
+    int level = -1, grain = GRAIN_AUTO, diagrams = 0, shownotes = 0, play = 0, withchords = 0, withpiano = 0, transpose = 0, tempo = 0;
     int notation = NOTATION_AUTO, ignore_printed = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -59,6 +60,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--sf2")) { i++; sf2 = v; }
         else if (!strcmp(a, "--play")) play = 1;
         else if (!strcmp(a, "--with-chords")) withchords = 1;
+        else if (!strcmp(a, "--with-piano")) withpiano = 1;
         else if (!strcmp(a, "-h") || !strcmp(a, "--help")) { usage(); return 0; }
         else if (a[0] == '-' && a[1]) { fprintf(stderr, "unknown option %s\n", a); usage(); return 2; }
         else in = a;
@@ -97,7 +99,7 @@ int main(int argc, char **argv) {
     if (abc && !abc_write(&s, abc, ch, tk, g->nslots)) fprintf(stderr, "cannot write %s\n", abc);
     if (wav || play) {
         Player *p = player_create(sf2, argv[0], 44100);
-        player_load(p, &s, g, &db, 1, withchords, 1.0);
+        player_load(p, &s, g, &db, 1, withchords, withpiano, 1.0);
         fprintf(stderr, "voice: %s\n", player_voice_name(p));
         int frames;
         float *buf = player_render_all(p, &frames);

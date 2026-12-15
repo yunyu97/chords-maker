@@ -42,7 +42,7 @@ typedef struct {
     Player *pl;
     AudioStream stream; int audio_ok;
     int playing;
-    int level, play_melody, play_chords;
+    int level, play_melody, play_chords, play_piano;
     int notation;
     int transpose;
     double tempo_scale;
@@ -143,13 +143,14 @@ static void poll_loading(void) {
     TM("page textures");
     app.scroll = 0;
     int nn = 0; for (int i = 0; i < app.s.nnotes; i++) if (app.s.notes[i].npitch) nn++;
-    snprintf(app.status, sizeof app.status, "%s: %d notes, %d measures, %d chord symbols%s", GetFileName(job.path), nn, app.s.nmeasures, app.s.nchords,
+    snprintf(app.status, sizeof app.status, "%s: %d melody notes%s, %d measures, %d chord symbols%s", GetFileName(job.path), nn,
+             app.s.nacc ? " (piano part used for the chords; \"Piano\" plays it along)" : "", app.s.nmeasures, app.s.nchords,
              app.s.warnings[0] ? "  (some measures look wrong: see the warnings)" : "");
 }
 
 static void start_playback(void) {
     if (!app.loaded || !app.audio_ok) return;
-    player_load(app.pl, &app.s, &app.sg[app.level], &app.db, app.play_melody, app.play_chords, app.tempo_scale);
+    player_load(app.pl, &app.s, &app.sg[app.level], &app.db, app.play_melody, app.play_chords, app.play_piano, app.tempo_scale);
     player_seek(app.pl, 0);
     app.playing = 1;
     PlayAudioStream(app.stream);
@@ -219,6 +220,12 @@ static void draw_page_view(Rectangle area) {
             Rectangle r = {area.x + 10 + n->box.x * sc - 2, y + n->box.y * sc - 2, n->box.w * sc + 4, n->box.h * sc + 4};
             if (ptick >= n->start && ptick < n->start + n->dur) DrawRectangleRec(r, Fade(HILITE, 0.55f));
             DrawRectangleLinesEx(r, 1.2f, n->npitch ? NOTEBOX : Fade(NOTEBOX, 0.5f));
+        }
+        for (int i = 0; i < app.s.nacc; i++) {
+            const Note *n = &app.s.acc[i];
+            if (n->box.page != p) continue;
+            Rectangle r = {area.x + 10 + n->box.x * sc - 2, y + n->box.y * sc - 2, n->box.w * sc + 4, n->box.h * sc + 4};
+            DrawRectangleLinesEx(r, 1.0f, Fade(GRAY, 0.6f));
         }
         for (int i = 0; i < app.s.nchords; i++) {
             const ChordSym *c = &app.s.chords[i];
@@ -314,7 +321,7 @@ static void save_dialog(const char *ext_unused, const char *desc_unused) {
     else if (!strcmp(ext, ".abc")) ok = abc_write(&app.s, out, ch, tk, g->nslots);
     else if (!strcmp(ext, ".wav")) {
         Player *p = player_create(NULL, NULL, RATE);
-        player_load(p, &app.s, g, &app.db, app.play_melody, app.play_chords, app.tempo_scale);
+        player_load(p, &app.s, g, &app.db, app.play_melody, app.play_chords, app.play_piano, app.tempo_scale);
         int frames; float *buf = player_render_all(p, &frames);
         ok = wav_write(out, buf, frames, RATE);
         free(buf); player_destroy(p);
@@ -396,7 +403,13 @@ int main(int argc, char **argv) {
         if (button("Melody", bx, 10, 84, 34, app.play_melody)) { app.play_melody = !app.play_melody; if (app.playing) start_playback(); }
         bx += 90;
         if (button("Chords", bx, 10, 84, 34, app.play_chords)) { app.play_chords = !app.play_chords; if (app.playing) start_playback(); }
-        bx += 100;
+        bx += 90;
+        if (app.loaded && app.s.nacc > 0) {
+            /* the score's own piano part: played together with the melody, never on its own */
+            if (button("Piano", bx, 10, 76, 34, app.play_piano)) { app.play_piano = !app.play_piano; if (app.playing) start_playback(); }
+            bx += 82;
+        }
+        bx += 10;
         for (int l = 0; l < NLEVELS; l++) {
             static const char *L[] = {"Easy", "Normal", "Difficult"};
             if (button(L[l], bx, 10, 92, 34, app.level == l)) { app.level = l; if (app.playing) start_playback(); }
