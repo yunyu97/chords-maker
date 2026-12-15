@@ -139,10 +139,19 @@ jobs:
         with:
           name: macos
           path: ChordsMaker-macos.zip
+      - name: Add to the release
+        # the release is published by the Windows and Linux builds (macOS runners can be slow to
+        # come); this adds the macOS download to it once it exists
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 60); do gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 && break; sleep 20; done
+          gh release upload "$GITHUB_REF_NAME" ChordsMaker-macos.zip --clobber
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, macos]
+    needs: [linux, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -157,4 +166,4 @@ jobs:
           { if [ -f "$notes" ]; then cat "$notes"; fi; cat artifacts/linux/build/test-out/results.md; } > notes.md
           gh release create "$GITHUB_REF_NAME" --title "Chords Maker $GITHUB_REF_NAME" --notes-file notes.md \
             artifacts/windows/ChordsMaker-windows-setup.exe artifacts/windows/ChordsMaker-windows-portable.zip \
-            artifacts/linux/ChordsMaker-linux-x86_64.tar.gz artifacts/macos/ChordsMaker-macos.zip
+            artifacts/linux/ChordsMaker-linux-x86_64.tar.gz
