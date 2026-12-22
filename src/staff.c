@@ -1760,7 +1760,7 @@ void events_to_score(Score *s, EvList *staves, int nstaves, const StaffHeader *h
         /* a measure whose notes add up to less than it lasts (part of a run printed on the
            other staff, a missed note): place each note by its position across the measure,
            never before the previous one ends and leaving room for the rest */
-        int underfull = tot < len - TPQ / 4 && len >= ml && notes >= 2 && !(i == 0 && s->pickup);
+        int underfull = tot < len - TPQ / 4 && len >= ml && notes >= 2 && !(i == 0 && s->pickup) && s->src != SRC_JIANPU;   /* (简谱 has no runs across staves) */
         double xfirst = 0, xend = 0;
         if (underfull) {
             int f = M[i].first, la = M[i].last;
