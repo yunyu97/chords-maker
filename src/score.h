@@ -92,6 +92,7 @@ typedef struct {
     int key_minor;         /* 1 = minor */
     int ts_num, ts_den;    /* time signature */
     int ts_found;          /* 1 if read from the page, 0 if inferred */
+    int meter_changes;     /* how often the time signature changes (read from the page) */
     int tempo;             /* quarter notes per minute */
     int pickup;            /* ticks of an anacrusis before measure 1, 0 if none */
 

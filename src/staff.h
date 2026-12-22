@@ -29,6 +29,7 @@ typedef struct {
     int barline;         /* 1: this is a bar line marker, not a note */
     int repeat;          /* bar line: 1 = repeat starts after it (|:), 2 = repeat ends before it (:|) */
     int final_bar;
+    int meter;           /* bar line: a time signature from here on, num * 16 + den (0 none) */
     SrcBox box;
 } Ev;
 

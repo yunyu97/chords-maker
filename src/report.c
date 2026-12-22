@@ -30,7 +30,8 @@ void report_print(FILE *f, const Score *s, const Suggestion sg[NLEVELS], const G
     if (s->src == SRC_STAFF || s->src == SRC_ABC || (s->src == SRC_TAB && s->key_fifths))
         fprintf(f, "Key:       %s (key signature: %d %s)\n", k, abs(s->key_fifths), s->key_fifths < 0 ? "flats" : "sharps");
     else fprintf(f, "Key:       %s\n", k);
-    fprintf(f, "Time:      %d/%d%s, %d measures%s, tempo %d\n", s->ts_num, s->ts_den, s->ts_found ? "" : " (inferred)",
+    fprintf(f, "Time:      %d/%d%s%s, %d measures%s, tempo %d\n", s->ts_num, s->ts_den, s->ts_found ? "" : " (inferred)",
+            s->meter_changes ? " (the time signature changes on the way)" : "",
             s->nmeasures, s->pickup ? " (with pickup)" : "", s->tempo);
     int nn = 0; for (int i = 0; i < s->nnotes; i++) if (s->notes[i].npitch) nn++;
     fprintf(f, "Notes:     %d notes, %d rests, %d printed chord symbols\n", nn, s->nnotes - nn, s->nchords);
@@ -53,7 +54,10 @@ void report_print(FILE *f, const Score *s, const Suggestion sg[NLEVELS], const G
         int m = -1;
         for (int i = 0; i < s->nnotes; i++) {
             const Note *n = &s->notes[i];
-            if (n->measure != m) { m = n->measure; fprintf(f, "\n  m%-3d ", m + 1); }
+            if (n->measure != m) {
+                m = n->measure; fprintf(f, "\n  m%-3d ", m + 1);
+                if (getenv("SC_DEBUG") && n->box.page >= 0) fprintf(f, "@p%d %d,%d ", n->box.page + 1, n->box.x, n->box.y);
+            }
             if (!n->npitch) fprintf(f, "r");
             for (int j = 0; j < n->npitch; j++) { char nm[8]; midi_name(n->pitch[j], nm, fl); fprintf(f, "%s%s", j ? "+" : "", nm); }
             fprintf(f, "/%g%s ", n->dur / (double)TPQ, n->tie_next ? "~" : "");
