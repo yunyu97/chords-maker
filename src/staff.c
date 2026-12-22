@@ -649,6 +649,43 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
         if (meters[k].x0 < hdr_end + 3 * d && meters[k].x1 > hdr_end) hdr_end = meters[k].x1;   /* part of the header */
     }
     if (nmeter && !carry_fifths && meters[0].x0 < hdr_end + 1) { hdr->ts_num = meters[0].num; hdr->ts_den = meters[0].den; hdr->ts_found = 1; }
+    /* ---- 8va / 8vb: an "8" above (below) the staff and a dashed line to where it ends; the
+       notes under it sound an octave higher (lower) */
+    typedef struct { double x0, x1; int shift; } Ottava;
+    Ottava ott[8]; int nott = 0;
+    for (int i = 0; i < nm && nott < 8; i++) {
+        const Comp *q = &c[mine[i]];
+        double w = q->x1 - q->x0 + 1, h = q->y1 - q->y0 + 1;
+        if (h < 0.9 * d || h > 2.3 * d || w < 0.5 * d || w > 1.7 * d) continue;
+        int above = q->y1 < top - 0.3 * d, below = q->y0 > bot + 0.3 * d;
+        if (!above && !below) continue;
+        /* an 8: two loops */
+        Comp *hl; int nh = bin_holes(orig, q->x0, q->y0, q->x1, q->y1, &hl), loops = 0;
+        for (int z = 0; z < nh; z++) if (hl[z].area >= 0.02 * d * d) loops++;
+        free(hl);
+        if (loops != 2) continue;
+        float dist; int ids[1] = {q->id};
+        int dg = ocr_best_digit(nb, labels, q->x0, q->y0, q->x1, q->y1, ids, 1, &dist);
+        if (dg != 8 || dist > 60) continue;
+        /* the dashes */
+        double cy = (q->y0 + q->y1) / 2.0, endx = q->x1;
+        int dashes = 0;
+        for (int pass = 0; pass < 200; pass++) {
+            int best = -1; double bx = 1e9;
+            for (int j = 0; j < nm; j++) {
+                const Comp *r = &c[mine[j]];
+                double rw = r->x1 - r->x0 + 1, rh = r->y1 - r->y0 + 1, ry = (r->y0 + r->y1) / 2.0;
+                if (rh > 0.3 * d || rw < 0.1 * d || rw > 1.2 * d || fabs(ry - cy) > 0.7 * d) continue;
+                if (r->x0 <= endx || r->x0 - endx > 1.3 * d) continue;
+                if (r->x0 < bx) { bx = r->x0; best = j; }
+            }
+            if (best < 0) break;
+            endx = c[mine[best]].x1; dashes++;
+        }
+        if (dashes < 3) continue;
+        ott[nott].x0 = q->x0; ott[nott].x1 = endx + 0.5 * d; ott[nott].shift = above ? 12 : -12; nott++;
+        if (dbg()) fprintf(stderr, "  ottava %s from x %d to %.0f (%d dashes)\n", above ? "8va" : "8vb", q->x0, endx, dashes);
+    }
     /* ---- clef changes in the line (a piano's left hand moving to the treble clef and back) */
     typedef struct { double x0, x1, y0, y1; int clef; } ClefChange;
     ClefChange clefs[16]; int nclef = 0;
@@ -1537,6 +1574,7 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
             else if (alter_set[letter][okey]) alt = alter_val[letter][okey];
             else alt = keysig_alter(fifths, letter);
             int p = 12 * (oct + 1) + STEP_PC[letter] + alt + octave_shift;
+            for (int q = 0; q < nott; q++) if (h2->cx >= ott[q].x0 && h2->cx <= ott[q].x1) p += ott[q].shift;
             if (e.npitch < SC_MAXPITCH) { e.step[e.npitch] = pos; e.pitch[e.npitch++] = p; }
             if (h2->cx - h2->w / 2.0 < minx) minx = h2->cx - h2->w / 2.0;
             if (h2->cx + h2->w / 2.0 > maxx) maxx = h2->cx + h2->w / 2.0;
@@ -1590,6 +1628,24 @@ static void add_anchor(Anchor **a, int *n, int *cap, int staff, double x, int ti
 void events_to_score(Score *s, EvList *staves, int nstaves, const StaffHeader *hdr, Anchor **anchors, int *nanchors) {
     int acap = 0;
     if (anchors) { *anchors = NULL; *nanchors = 0; }
+    /* a whole-measure rest in a measure that also has notes is a second voice resting (two
+       voices on one staff): it takes no time of the melody */
+    for (int k = 0; k < nstaves; k++) {
+        EvList *l = &staves[k];
+        int start = 0;
+        for (int i = 0; i <= l->n; i++) {
+            if (i < l->n && !l->e[i].barline) continue;
+            int pitched = 0;
+            for (int j = start; j < i; j++) if (!l->e[j].is_rest && l->e[j].npitch) pitched = 1;
+            if (pitched)
+                for (int j = start; j < i; j++)
+                    if (l->e[j].is_rest && l->e[j].whole_rest) l->e[j].dur = -1;   /* dropped below */
+            start = i + 1;
+        }
+        int m = 0;
+        for (int i = 0; i < l->n; i++) if (l->e[i].dur != -1) l->e[m++] = l->e[i];
+        l->n = m;
+    }
     /* split into measures: a measure is the events between bar lines; the end of a
        staff also ends a measure unless the music continues (LilyPond breaks at bar lines) */
     typedef struct { int first, last, staff; int total; } Meas;
@@ -1701,9 +1757,33 @@ void events_to_score(Score *s, EvList *staves, int nstaves, const StaffHeader *h
             if (la + 1 < l->n && l->e[la + 1].barline && (l->e[la + 1].repeat & 2)) score_add_mark(s, RM_REPEAT_END, tick + len, tick + len, 0);
         }
         int t = tick;
+        /* a measure whose notes add up to less than it lasts (part of a run printed on the
+           other staff, a missed note): place each note by its position across the measure,
+           never before the previous one ends and leaving room for the rest */
+        int underfull = tot < len - TPQ / 4 && len >= ml && notes >= 2 && !(i == 0 && s->pickup);
+        double xfirst = 0, xend = 0;
+        if (underfull) {
+            int f = M[i].first, la = M[i].last;
+            xfirst = l->e[f].x;
+            xend = (la + 1 < l->n && l->e[la + 1].barline && l->e[la + 1].x > l->e[la].x) ? l->e[la + 1].x : l->e[la].x + 60;
+            if (xend - xfirst < 1) underfull = 0;
+        }
+        int remaining = tot;
         for (int j = M[i].first; j <= M[i].last; j++) {
             Ev *e = &l->e[j];
             if (!ev_is_note(e)) continue;
+            if (underfull) {
+                double f = (e->x - xfirst) / (xend - xfirst);
+                int at = tick + (int)(f * len);
+                at -= (at - tick) % (TPQ / 4);
+                if (at > tick + len - remaining) at = tick + len - remaining;
+                if (at > t) {
+                    Note *gap = score_add_note(s);
+                    gap->start = t; gap->dur = at - t; gap->npitch = 0; gap->box.page = -1;
+                    t = at;
+                }
+                remaining -= e->dur > 0 ? e->dur : 0;
+            }
             if (!(e->is_rest && e->whole_rest)) add_anchor(anchors, nanchors, &acap, M[i].staff, e->x, t);
             int dur = e->dur;
             if (e->is_rest && e->whole_rest && notes == 1) dur = len;
