@@ -166,9 +166,12 @@ void player_load(Player *p, const Score *s, const Suggestion *sg, const GuitarDB
         for (int m = 0; m < nm; m++) {
             int ms = s->nmeasures ? s->mstart[m] : m * ml;
             int me = s->nmeasures ? (m + 1 < s->nmeasures ? s->mstart[m + 1] : (s->end_tick > ms ? s->end_tick : ms + ml)) : ms + ml;
-            int len = me - ms, shift = len < ml ? ml - len : 0;   /* a pickup: the pattern's last part */
-            for (int k = 0; k < pat.nstroke; k++) {
-                int t = ms + pat.st[k].at - shift;
+            /* a pickup plays the pattern's last part; a measure in another metre (5/4 against a
+               4/4 pattern, 3/4) plays the pattern from its start for as long as the measure lasts */
+            int len = me - ms, shift = (m == 0 && len < ml) ? ml - len : 0;
+            for (int kk = 0; kk < pat.nstroke * ((len + shift + ml - 1) / ml); kk++) {
+                int k = kk % pat.nstroke, rep = kk / pat.nstroke;
+                int t = ms + rep * ml + pat.st[k].at - shift;
                 if (t < ms || t >= me) continue;
                 while (si > 0 && sg->slots[si].start > t) si--;
                 while (si + 1 < sg->nslots && sg->slots[si + 1].start <= t) si++;
