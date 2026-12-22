@@ -131,17 +131,17 @@ Results of the CI run on the 17 tunes (averages; [full per-song table](../../act
 |---|---:|---:|:-:|---:|
 | Staff, clean PNG | 95% | 96% | 17/17 | — |
 | Staff, PDF | 96% | 98% | 17/17 | — |
-| Staff, simulated phone/scanner capture | 96% | 96% | 17/17 | — |
-| the same, after *Rescan* | 96% | 97% | 17/17 | — |
-| Staff with chord names above | 94% | 95% | 17/17 | 187/196 |
-| Staff with chord names and guitar chord diagrams above | 94% | — | 17/17 | 194/196 |
-| Voice staff over a piano part (melody from the voice only) | 83% | 92% | 15/17 | — |
+| Staff, simulated phone/scanner capture | 98% | 99% | 17/17 | — |
+| the same, after *Rescan* | 98% | 99% | 17/17 | — |
+| Staff with chord names above | 94% | 96% | 17/17 | 187/196 |
+| Staff with chord names and guitar chord diagrams above | 95% | 96% | 17/17 | 194/196 |
+| Voice staff over a piano part (melody from the voice only) | 88% | 93% | 15/17 | — |
 | Staff + guitar TAB | 97% | 98% | 17/17 | — |
 | Guitar TAB alone (no rhythm marks) | 48%* | 97% | — | — |
-| 简谱, template font (DejaVu Sans) | 94% | 99% | 17/17 (`1=` key) | — |
-| 简谱, other font (FreeSans) | 94% | 98% | 17/17 | — |
-| 简谱, simulated capture | 58% | 67% | 16/17 | — |
-| the same, after *Rescan* | 83% | 91% | 16/17 | — |
+| 简谱, template font (DejaVu Sans) | 99% | 99% | 17/17 (`1=` key) | — |
+| 简谱, other font (FreeSans) | 98% | 98% | 17/17 | — |
+| 简谱, simulated capture | 61% | 67% | 16/17 | — |
+| the same, after *Rescan* | 90% | 92% | 16/17 | — |
 | Chord sheet (names over lyrics) | — | — | — | 196/196 |
 
 \* TAB alone has no note values; durations are guessed from spacing.
@@ -151,9 +151,9 @@ Chord suggestions, share of beats that agree with the reference chords (same roo
 | Music given to the chord engine | Easy | Normal | Difficult |
 |---|---:|---:|---:|
 | the true melody (engine alone) | 75% | 75% | 74% |
-| melody read from a clean staff image | 66% | 67% | 65% |
-| voice read from a song page, with its piano part as harmony | 81% | 82% | 82% |
-| staff image with chord names printed above | 87% | 88% | 88% |
+| melody read from a clean staff image | 65% | 67% | 64% |
+| voice read from a song page, with its piano part as harmony | 83% | 84% | 84% |
+| staff image with chord names printed above | 89% | 90% | 90% |
 | chord sheet | 77% | 76% | 76% |
 
 Order of playing (repeats, endings, jumps) on the three road-map tunes: right on every clean staff image and PDF (6/6, a CI gate). On the other staff inputs it was right 6 times out of 9: the simulated captures of two tunes and one page with chord names lost a mark.
