@@ -1777,6 +1777,9 @@ void events_to_score(Score *s, EvList *staves, int nstaves, const StaffHeader *h
                 int at = tick + (int)(f * len);
                 at -= (at - tick) % (TPQ / 4);
                 if (at > tick + len - remaining) at = tick + len - remaining;
+                /* only a clear gap (a beat or more) moves a note: smaller differences are just
+                   uneven spacing, and the notes stay in sequence */
+                if (at - t < TPQ) at = t;
                 if (at > t) {
                     Note *gap = score_add_note(s);
                     gap->start = t; gap->dur = at - t; gap->npitch = 0; gap->box.page = -1;
