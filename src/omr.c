@@ -3,6 +3,7 @@
 #include "omr.h"
 #include "roadmarks.h"
 #include "staff.h"
+#include "barfix.h"
 #include "ocr.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -240,6 +241,64 @@ typedef struct { int staff; double x; int tick; } EvTick;
 
 volatile int sc_progress_page, sc_progress_pages;
 
+/* a notation staff with a TAB staff under it: the TAB gives the pitches, matched by x */
+static void pair_tab(EvList *notes, const EvList *tab, double d) {
+    for (int a = 0; a < notes->n; a++) {
+        Ev *e = &notes->e[a];
+        if (e->barline || e->is_rest) continue;
+        int best = -1; double bd = d * 1.2;
+        for (int k = 0; k < tab->n; k++) if (!tab->e[k].barline && fabs(tab->e[k].x - e->x) < bd) { bd = fabs(tab->e[k].x - e->x); best = k; }
+        if (best >= 0) { e->npitch = tab->e[best].npitch; memcpy(e->pitch, tab->e[best].pitch, sizeof e->pitch); }
+    }
+}
+
+static LineInfo line_info(const Staff *st, int page, int kind) {
+    LineInfo l = {page, st->lo, st->hi, st->x0, st->x1, st->d, kind, {*st, *st}, st->d};
+    return l;
+}
+
+/* part of a line of music on an image of its own (see barfix.c). Where its staff lines are is
+   known from the page, so they need not be found again. */
+void read_strip(PageImage *im, const LineInfo *li, double y0, double f, StaffHeader *hdr, EvList *out) {
+    Bin b = bin_from_image(im, 0, NULL);
+    Staff st[2];
+    int ns = li->kind == 2 ? 2 : 1;
+    for (int i = 0; i < ns; i++) {
+        st[i] = li->st[i];
+        for (int k = 0; k < st[i].nlines; k++) st[i].y[k] = (st[i].y[k] + 0.5 - y0) * f - 0.5;
+        st[i].d *= f; st[i].t = (int)(st[i].t * f + 0.5); if (st[i].t < 1) st[i].t = 1;
+        st[i].lo = (st[i].lo - y0) * f; st[i].hi = (st[i].hi - y0) * f;
+        if (st[i].lo < 0) st[i].lo = 0; if (st[i].hi > b.h - 1) st[i].hi = b.h - 1;
+        /* how far the lines run on this strip */
+        int ym = (int)(st[i].y[1] + 0.5), x0 = b.w, x1 = 0;
+        for (int x = 0; x < b.w; x++) for (int dy = -2; dy <= 2; dy++) if (bin_get(&b, x, ym + dy)) { if (x < x0) x0 = x; if (x > x1) x1 = x; }
+        /* the brace of a piano system stands left of the lines */
+        int edge = (int)(li->margin * f);
+        st[i].x0 = x0 > edge ? x0 : edge; st[i].x1 = x1;
+        st[i].system = 0;
+    }
+    double k = st[0].d / 21.0;
+    bin_despeckle(&b, (int)(10 * k * k));
+    Bin nb = bin_clone(&b);
+    remove_staff_lines(&nb, st, ns);
+    remove_slurs(&nb, st, ns);
+    Comp *c; int *labels;
+    int nc = bin_components(&nb, &c, &labels);
+    if (li->kind == 1) read_tab_staff(&b, &nb, c, nc, &st[0], li->page, out);
+    else {
+        Integral I = integral_make(&nb);
+        read_notation_staff(&b, &nb, &I, c, nc, labels, &st[0], li->page, hdr, out, 1);
+        integral_free(&I);
+        if (li->kind == 2) {
+            EvList tab = {0};
+            read_tab_staff(&b, &nb, c, nc, &st[1], li->page, &tab);
+            pair_tab(out, &tab, st[1].d);
+            free(tab.e);
+        }
+    }
+    free(c); free(labels); bin_free(&nb); bin_free(&b);
+}
+
 int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
     sc_progress_pages = npages;
     score_init(s);
@@ -250,6 +309,7 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
     int lpage[256]; float ly0[256], ly1[256], ld[256];   /* page area of each melody staff's system */
     static PendMark pmarks[1024]; int npmarks = 0;
     StaffHeader hdr = {0, 0, 4, 4, 0};
+    static LineInfo li[256];
     int any_staff = 0, any_tab = 0;
     /* chord symbols found above staves, kept with their staff list index and x */
     typedef struct { int list; double x; ScChord c; char text[24]; SrcBox box; } Sym;
@@ -341,19 +401,13 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
                 EvList tab = {0};
                 read_tab_staff(&b, &nb, c, nc, &st[i], page, &tab);
                 if (!first_in_system && nl > 0) {
-                    /* pair with the notation staff above: take pitches from TAB by x */
-                    EvList *nl_prev = &lists[nl - 1];
-                    for (int a = 0; a < nl_prev->n; a++) {
-                        Ev *e = &nl_prev->e[a];
-                        if (e->barline || e->is_rest) continue;
-                        int best = -1; double bd = st[i].d * 1.2;
-                        for (int k = 0; k < tab.n; k++) if (!tab.e[k].barline && fabs(tab.e[k].x - e->x) < bd) { bd = fabs(tab.e[k].x - e->x); best = k; }
-                        if (best >= 0) { e->npitch = tab.e[best].npitch; memcpy(e->pitch, tab.e[best].pitch, sizeof e->pitch); }
-                    }
+                    pair_tab(&lists[nl - 1], &tab, st[i].d);
+                    li[nl - 1].kind = 2; li[nl - 1].st[1] = st[i]; li[nl - 1].y1 = st[i].hi;
                     free(tab.e);
                     ly1[nl - 1] = (float)(st[i].y[5] + st[i].d);
                 } else {
                     lpage[nl] = page; ly0[nl] = (float)(st[i].y[0] - st[i].d); ly1[nl] = (float)(st[i].y[5] + st[i].d); ld[nl] = (float)st[i].d;
+                    li[nl] = line_info(&st[i], page, 1);
                     lists[nl++] = tab;
                 }
                 continue;
@@ -424,6 +478,7 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
                 nsym++;
             }
             lpage[nl] = page; ly0[nl] = (float)(st[i].y[0] - st[i].d); ly1[nl] = (float)(st[i].y[4] + st[i].d); ld[nl] = (float)st[i].d;
+            li[nl] = line_info(&st[i], page, 0);
             nl++;
         }
         TMARK("read staves");
@@ -435,6 +490,10 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
     if (nl > 0) {
         s->src = any_staff ? SRC_STAFF : SRC_TAB;
         if (any_tab && any_staff) s->src = SRC_TAB;
+        /* bars that do not add up are read again, one by one */
+        int nbad = 0, nfix = 0;
+        if (!getenv("SC_NO_BARFIX") && !sc_scan_variant) nfix = bars_reread(s, lists, nl, li, &hdr, &nbad);
+        TMARK("bars read again");
         Anchor *anc = NULL; int nanc = 0;
         events_to_score(s, lists, nl, &hdr, &anc, &nanc);
         /* chord symbols: the time at their x position on their staff */
@@ -459,6 +518,7 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
             }
             free(acl[a2].e);
         }
+        s->bars_bad = nbad; s->bars_fixed = nfix;
         road_map_marks(s, pmarks, npmarks, anc, nanc);
         /* play lines: each melody staff's system with its time -> x map */
         for (int l = 0; l < nl; l++) {

@@ -33,5 +33,6 @@ extern int sc_scan_variant;
 
 /* progress of the current read, for a GUI status line: page being read (1-based) and page count */
 extern volatile int sc_progress_page, sc_progress_pages;
+extern volatile int sc_progress_bars;   /* bars being read again because they did not add up, 0 otherwise */
 
 #endif

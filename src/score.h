@@ -84,6 +84,13 @@ typedef struct {
     int n;          /* RM_VOLTA: bitmask of passes (1<<0 = "1."); RM_DC/RM_DS: AL_* */
 } RoadMark;
 
+/* a measure read from a page: do its notes add up to the time signature? */
+typedef struct {
+    int staff, first, last;   /* its events in the reader's lists */
+    int total, want;          /* ticks found, ticks expected */
+    int ok;
+} BarCheck;
+
 typedef struct {
     char title[128];
     int src;               /* SRC_* */
@@ -103,6 +110,8 @@ typedef struct {
     int *mstart; int nmeasures, capm;           /* tick where each measure starts */
     PlayLine *plines; int nplines;              /* where the music is on the pages */
     RoadMark *marks; int nmarks;                /* repeats, endings, D.C./D.S./Coda/Fine */
+    BarCheck *checks; int nchecks;              /* one per measure when read from a page, else none */
+    int bars_bad, bars_fixed;                   /* measures that did not add up at first, and those corrected by looking again */
     int end_tick;
 
     /* page images the score was read from (grey, 8 bit), kept for the GUI */

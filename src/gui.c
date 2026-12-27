@@ -177,6 +177,7 @@ static void poll_loading(void) {
         static const char *spin[4] = {"", ".", "..", "..."};
         int k = (int)(GetTime() * 3) % 4;
         if (job.rescan) snprintf(app.status, sizeof app.status, "Rescanning %s: reading it again in other ways%s", GetFileName(job.path), spin[k]);
+        else if (sc_progress_bars) snprintf(app.status, sizeof app.status, "Reading %s: looking again at %d bar%s that do%s not add up%s", GetFileName(job.path), sc_progress_bars, sc_progress_bars == 1 ? "" : "s", sc_progress_bars == 1 ? "es" : "", spin[k]);
         else if (sc_progress_pages > 1) snprintf(app.status, sizeof app.status, "Reading %s: page %d of %d%s", GetFileName(job.path), sc_progress_page, sc_progress_pages, spin[k]);
         else snprintf(app.status, sizeof app.status, "Reading %s%s", GetFileName(job.path), spin[k]);
         return;
@@ -201,8 +202,10 @@ static void poll_loading(void) {
     app.scroll = 0;
     app.sheet_chords = app.s.nchords == 0;   /* printed chord names are already on the page */
     int nn = 0; for (int i = 0; i < app.s.nnotes; i++) if (app.s.notes[i].npitch) nn++;
-    snprintf(app.status, sizeof app.status, "%s: %d melody notes%s, %d measures, %d chord symbols%s", GetFileName(job.path), nn,
-             app.s.nacc ? " (piano part used for the chords; \"Piano\" plays it along)" : "", app.s.nmeasures, app.s.nchords,
+    char again[96] = "";
+    if (app.s.bars_fixed) snprintf(again, sizeof again, ", %d bar%s corrected by a closer look", app.s.bars_fixed, app.s.bars_fixed == 1 ? "" : "s");
+    snprintf(app.status, sizeof app.status, "%s: %d melody notes%s, %d measures%s, %d chord symbols%s", GetFileName(job.path), nn,
+             app.s.nacc ? " (piano part used for the chords; \"Piano\" plays it along)" : "", app.s.nmeasures, again, app.s.nchords,
              app.s.warnings[0] ? "  (some measures look wrong: try Rescan)" : "");
     if (job.rescan && job.msg[0]) snprintf(app.status, sizeof app.status, "%s: %s", GetFileName(job.path), job.msg);
 }

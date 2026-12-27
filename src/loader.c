@@ -54,5 +54,17 @@ int load_score_file(const char *path, int notation, Score *s, char *err, int err
         snprintf(s->title, sizeof s->title, "%s", b);
         char *dot = strrchr(s->title, '.'); if (dot) *dot = 0;
     }
+    /* numbered notation: when bars do not add up, the page is read again in other ways (enlarged,
+       darker, lighter) and those bars taken from a reading that gets them right. Staves have had
+       their bars read again one by one already (barfix.c). */
+    if (ok && s->src == SRC_JIANPU && !sc_scan_variant && !getenv("SC_NO_BARFIX")) {
+        int bad = score_bad_measures(s);
+        if (bad) {
+            char msg[256];
+            score_rescan(path, notation, s, msg, sizeof msg);
+            int left = score_bad_measures(s);
+            s->bars_bad = bad; s->bars_fixed = left < bad ? bad - left : 0;
+        }
+    }
     return ok;
 }

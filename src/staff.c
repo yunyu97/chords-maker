@@ -896,6 +896,14 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
             for (int x = (int)hdr_end + (int)d; x <= xhi - (int)d; x += 2) {
                 for (int sz = 0; sz < 2; sz++) {
                     double a = sz ? 0.85 * d : 0.62 * d, bb = 0.5 * d;
+                    /* ink on both sides of the centre row, white in the middle
+                       (first, because it is quick and rules out nearly every place) */
+                    int lside = 0, rside = 0, mid = 0, row = (int)cy;
+                    for (int k = 0; k < 5; k++) if (fabs(row - st->y[k]) <= st->t / 2.0 + 1) row = (int)(cy - 0.25 * d);
+                    for (int xx = (int)(x - a); xx <= (int)(x - 0.55 * a); xx++) lside |= bin_get(orig, xx, row);
+                    for (int xx = (int)(x + 0.55 * a); xx <= (int)(x + a); xx++) rside |= bin_get(orig, xx, row);
+                    for (int xx = (int)(x - 0.2 * a); xx <= (int)(x + 0.2 * a); xx++) mid += bin_get(orig, xx, row);
+                    if (!lside || !rside || mid) continue;
                     int ring = 0, ringn = 0, core = 0, coren = 0, out = 0, outn = 0;
                     for (int yy = (int)(cy - 1.45 * bb); yy <= (int)(cy + 1.45 * bb); yy++) {
                         int online = 0;
@@ -911,13 +919,7 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
                     }
                     if (!ringn || !coren || !outn) continue;
                     double fr = (double)ring / ringn, fc = (double)core / coren, fo = (double)out / outn;
-                    /* ink on both sides of the centre row, white in the middle */
-                    int lside = 0, rside = 0, mid = 0, row = (int)cy;
-                    for (int k = 0; k < 5; k++) if (fabs(row - st->y[k]) <= st->t / 2.0 + 1) row = (int)(cy - 0.25 * d);
-                    for (int xx = (int)(x - a); xx <= (int)(x - 0.55 * a); xx++) lside |= bin_get(orig, xx, row);
-                    for (int xx = (int)(x + 0.55 * a); xx <= (int)(x + a); xx++) rside |= bin_get(orig, xx, row);
-                    for (int xx = (int)(x - 0.2 * a); xx <= (int)(x + 0.2 * a); xx++) mid += bin_get(orig, xx, row);
-                    if (fr >= 0.68 && fc <= 0.10 && fo <= 0.14 && lside && rside && mid == 0) {
+                    if (fr >= 0.68 && fc <= 0.10 && fo <= 0.14) {
                         double sc2 = fr - fc - fo;
                         if (sc2 > best_score) { best_score = sc2; best_x = x; best_a = a; }
                     }
@@ -1726,6 +1728,7 @@ void events_to_score(Score *s, EvList *staves, int nstaves, const StaffHeader *h
         }
     }
     ml = score_measure_len(s);
+    free(s->checks); s->checks = calloc(nm + 1, sizeof(BarCheck)); s->nchecks = nm;
     s->key_fifths = hdr->fifths;
     int tick = 0;
     for (int i = 0; i < nm; i++) {
@@ -1737,7 +1740,10 @@ void events_to_score(Score *s, EvList *staves, int nstaves, const StaffHeader *h
         int notes = 0; for (int j = M[i].first; j <= M[i].last; j++) if (ev_is_note(&l->e[j])) notes++;
         if (i == 0 && tot < ml && nm > 1) { s->pickup = tot; len = tot; }
         if (i == nm - 1 && tot < ml) len = tot;   /* last measure completes the pickup */
-        if (tot != ml && !(i == 0 && s->pickup) && !(i == nm - 1) && !(notes == 1 && tot == TPQ * 4))
+        BarCheck *ck = &s->checks[i];
+        ck->staff = M[i].staff; ck->first = M[i].first; ck->last = M[i].last; ck->total = tot; ck->want = ml;
+        ck->ok = tot == ml || (i == 0 && s->pickup) || (i == nm - 1 && tot < ml) || (notes == 1 && tot == TPQ * 4);
+        if (!ck->ok && i != nm - 1)
             score_warn(s, "measure %d: notes add up to %g beats instead of %g", i + 1, tot / (double)TPQ, ml / (double)TPQ);
         score_add_measure(s, tick);
         {

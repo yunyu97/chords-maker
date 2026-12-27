@@ -19,6 +19,7 @@ static int measure_total(const Score *s, int m) {
 
 /* 1 when the notes of measure m fill it exactly (the first and last measure may be short) */
 static int measure_good(const Score *s, int m) {
+    if (s->nchecks >= s->nmeasures && m < s->nchecks) return s->checks[m].ok;   /* judged when it was read */
     int ml = score_measure_len(s), t = measure_total(s, m);
     if (t == 0) return 0;
     if (t == ml) return 1;
@@ -47,6 +48,7 @@ static int note_cmp(const void *a, const void *b) {
 /* replace measure m of s by measure m of alt */
 static void take_measure(Score *s, const Score *alt, int m) {
     int shift = s->mstart[m] - alt->mstart[m];
+    if (m < s->nchecks && m < alt->nchecks) { s->checks[m].total = alt->checks[m].total; s->checks[m].ok = 1; }
     int k = 0;
     for (int i = 0; i < s->nnotes; i++) if (s->notes[i].measure != m) s->notes[k++] = s->notes[i];
     s->nnotes = k;
@@ -109,7 +111,8 @@ int score_rescan(const char *path, int notation, Score *s, char *msg, int msglen
             for (int m = 0; m < s->nmeasures; m++)
                 /* a measure that adds up only because the reading filled a gap with a rest has
                    lost notes: take a measure only when it has at least as many notes */
-                if (!measure_good(s, m) && measure_good(&alt, m) && sounded(&alt, m) >= sounded(s, m)) { take_measure(s, &alt, m); fixed++; }
+                if (!measure_good(s, m) && measure_good(&alt, m) &&
+                    (m >= s->nchecks || m >= alt.nchecks || s->checks[m].want == alt.checks[m].want) && sounded(&alt, m) >= sounded(s, m)) { take_measure(s, &alt, m); fixed++; }
         } else if (ok && alt.src == s->src) {
             /* a reading that found other bar lines: take it whole when more of its measures add up */
             int good_s = s->nmeasures - score_bad_measures(s), good_a = alt.nmeasures - score_bad_measures(&alt);
@@ -129,7 +132,10 @@ int score_rescan(const char *path, int notation, Score *s, char *msg, int msglen
         snprintf(s->warnings, sizeof s->warnings, "%s", keep);
         int ml = score_measure_len(s);
         for (int m = 0; m < s->nmeasures; m++)
-            if (!measure_good(s, m)) score_warn(s, "measure %d: notes add up to %g beats instead of %g", m + 1, measure_total(s, m) / (double)TPQ, ml / (double)TPQ);
+            if (!measure_good(s, m)) {
+                int c = m < s->nchecks;
+                score_warn(s, "measure %d: notes add up to %g beats instead of %g", m + 1, (c ? s->checks[m].total : measure_total(s, m)) / (double)TPQ, (c ? s->checks[m].want : ml) / (double)TPQ);
+            }
     }
     if (whole && bad1) snprintf(msg, msglen, "Rescan found a better reading: %d measures, %d still not adding up", s->nmeasures, bad1);
     else if (whole) snprintf(msg, msglen, "Rescan found a better reading: %d measures, all adding up", s->nmeasures);
