@@ -130,19 +130,19 @@ Results of the CI run on the 17 tunes (averages; [full per-song table](../../act
 
 | Input (17 tunes each) | Notes right (pitch + duration) | Pitch right | Key signature | Printed chord names read |
 |---|---:|---:|:-:|---:|
-| Staff, clean PNG | 95% | 96% | 17/17 | — |
-| Staff, PDF | 96% | 98% | 17/17 | — |
+| Staff, clean PNG | 97% | 97% | 17/17 | — |
+| Staff, PDF | 98% | 98% | 17/17 | — |
 | Staff, simulated phone/scanner capture | 98% | 99% | 17/17 | — |
-| the same, after *Rescan* | 98% | 99% | 17/17 | — |
-| Staff with chord names above | 94% | 96% | 17/17 | 187/196 |
-| Staff with chord names and guitar chord diagrams above | 95% | 96% | 17/17 | 194/196 |
-| Voice staff over a piano part (melody from the voice only) | 88% | 93% | 15/17 | — |
-| Staff + guitar TAB | 97% | 98% | 17/17 | — |
+| the same, after *Rescan* | 99% | 100% | 17/17 | — |
+| Staff with chord names above | 95% | 96% | 17/17 | 187/196 |
+| Staff with chord names and guitar chord diagrams above | 96% | 97% | 17/17 | 194/196 |
+| Voice staff over a piano part (melody from the voice only) | 95% | 96% | 15/17 | — |
+| Staff + guitar TAB | 98% | 98% | 17/17 | — |
 | Guitar TAB alone (no rhythm marks) | 48%* | 97% | — | — |
 | 简谱, template font (DejaVu Sans) | 99% | 99% | 17/17 (`1=` key) | — |
 | 简谱, other font (FreeSans) | 98% | 98% | 17/17 | — |
-| 简谱, simulated capture | 61% | 67% | 16/17 | — |
-| the same, after *Rescan* | 90% | 92% | 16/17 | — |
+| 简谱, simulated capture | 92% | 95% | 16/17 | — |
+| the same, after *Rescan* | 92% | 95% | 16/17 | — |
 | Chord sheet (names over lyrics) | — | — | — | 196/196 |
 
 \* TAB alone has no note values; durations are guessed from spacing.
@@ -152,8 +152,8 @@ Chord suggestions, share of beats that agree with the reference chords (same roo
 | Music given to the chord engine | Easy | Normal | Difficult |
 |---|---:|---:|---:|
 | the true melody (engine alone) | 75% | 75% | 74% |
-| melody read from a clean staff image | 65% | 67% | 64% |
-| voice read from a song page, with its piano part as harmony | 83% | 84% | 84% |
+| melody read from a clean staff image | 64% | 66% | 63% |
+| voice read from a song page, with its piano part as harmony | 83% | 84% | 85% |
 | staff image with chord names printed above | 89% | 90% | 90% |
 | chord sheet | 77% | 76% | 76% |
 
