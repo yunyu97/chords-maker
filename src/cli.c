@@ -10,6 +10,7 @@
 #include "guitar.h"
 #include "player.h"
 #include "omr.h"
+#include "util.h"
 #include "report.h"
 #include <stdio.h>
 #include <stdlib.h>
