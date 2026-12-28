@@ -231,6 +231,17 @@ static double printed_similarity(const ScChord *a, const ScChord *p) {
 
 /* how well a chord explains a segment, before the key prior */
 static int g_tonic = 0, g_minor = 0;
+/* the easy level on a sheet with printed chords: only shapes a beginner can hold, no sus chords */
+static int too_hard_for_easy(const GuitarDB *db, int shape_root, int q) {
+    if (q == Q_SUS2 || q == Q_SUS4) return 1;
+    const Voicing *v = guitar_voicing(db, shape_root, q, guitar_pick(db, shape_root, q, LEVEL_EASY));
+    if (!v) return 1;
+    int used = 0, fretted = 0;
+    for (int i = 0; i < 6; i++) if (v->frets[i] > 0) { fretted++; if (v->fingers[i] > 0) used |= 1 << v->fingers[i]; }
+    int n = 0;
+    for (; used; used >>= 1) n += used & 1;
+    return (n ? n : fretted) > 3;
+}
 static int in_key(int pc) {
     static const int MAJ[7] = {0, 2, 4, 5, 7, 9, 11}, MIN[8] = {0, 2, 3, 5, 7, 8, 10, 11};  /* minor incl. raised 7th */
     int d = ((pc - g_tonic) % 12 + 12) % 12;
@@ -383,6 +394,7 @@ int theory_suggest(const Score *s, const GuitarDB *db, int level, int grain, Sug
             for (int q = 0; q < Q_COUNT; q++) {
                 int shape_root = ((r - capo) % 12 + 12) % 12;
                 if (guitar_pick(db, shape_root, q, level) < 0) continue;
+                if (level == LEVEL_EASY && s->nchords > 0 && too_hard_for_easy(db, shape_root, q)) continue;
                 cand[nc].c.root = r; cand[nc].c.quality = q; cand[nc].c.bass = -1;
                 nc++;
             }

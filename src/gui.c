@@ -235,6 +235,13 @@ static void start_playback(void) {
     app.playing = 1;
     if (app.audio_ok) PlayAudioStream(app.stream);
 }
+/* after a change of level, pattern or parts: go on from the same place */
+static void restart_playback(void) {
+    if (!app.playing) return;
+    double t = player_time(app.pl);
+    start_playback();
+    player_seek(app.pl, t);
+}
 
 static void feed_audio(void) {
     if (g_rec) {   /* recording: exactly one frame's worth of sound per frame */
@@ -321,6 +328,24 @@ static void draw_page_view(Rectangle area) {
             const ChordSym *c = &app.s.chords[i];
             if (c->box.page != p) continue;
             DrawRectangleLinesEx((Rectangle){area.x + 10 + c->box.x * sc - 2, y + c->box.y * sc - 2, c->box.w * sc + 4, c->box.h * sc + 4}, 1.5f, CHORDBOX);
+        }
+        /* where this level plays another chord than the printed one, name it beside it */
+        if (!app.sheet_chords) {
+            const Suggestion *g = &app.sg[app.level];
+            for (int i = 0; i < app.s.nchords; i++) {
+                const ChordSym *c = &app.s.chords[i];
+                if (c->box.page != p || c->chord.root < 0) continue;
+                const ChordSlot *sl = NULL;
+                for (int k = 0; k < g->nslots; k++) if (g->slots[k].start <= c->start && c->start < g->slots[k].start + g->slots[k].len) sl = &g->slots[k];
+                if (!sl || sl->sounding.root < 0) continue;
+                int slash = c->chord.bass >= 0 && c->chord.bass != c->chord.root;
+                if (sl->sounding.root == c->chord.root && sl->sounding.quality == c->chord.quality && !(slash && app.level == LEVEL_EASY)) continue;
+                char nm[24]; chord_name(g->capo ? &sl->shape : &sl->sounding, nm, g->capo ? 0 : key_prefers_flats(&app.s));
+                float fs = c->box.h * sc; if (fs < 13) fs = 13; if (fs > 26) fs = 26;
+                float lx = area.x + 10 + (c->box.x + c->box.w) * sc + 6, ly = y + (c->box.y + c->box.h / 2) * sc - fs / 2;
+                DrawRectangleRec((Rectangle){lx - 2, ly - 1, text_w(nm, fs) + 4, fs + 2}, Fade((Color){255, 246, 214, 255}, 0.9f));
+                text(nm, lx, ly, fs, (Color){160, 10, 30, 255});
+            }
         }
         /* the suggested chords, written above the music where they change */
         if (app.sheet_chords) {
@@ -450,7 +475,7 @@ static void draw_side(Rectangle area) {
         if (button(bl, x + 54, y + 6, 96, 32, 0)) {
             do app.strum_kind = (app.strum_kind + 1) % STRUM_COUNT; while (app.strum_kind == STRUM_SHEET && !app.s.npicks);
             app.strum_chosen = 1;
-            if (app.playing) { double t = player_time(app.pl); start_playback(); player_seek(app.pl, t); }
+            restart_playback();
         }
         if (CheckCollisionPointRec(mouse_pos(), (Rectangle){x + 54, y + 6, 96, 32})) {
             app.hint = app.s.npicks ? "How the guitar plays the chords (click to change):\nBeats: a down stroke on every beat\nFolk: D - D U - U D U (in 4/4)\nEighths: down on the beat, up on the \"and\"\nFingers: fingerstyle, one string after another\nAs printed: the picking and strumming on this sheet's TAB"
@@ -501,16 +526,25 @@ static void draw_side(Rectangle area) {
     /* chord chart: 4 measures per row */
     int fl = key_prefers_flats(&app.s);
     float cw = (area.width - 28) / 4.0f, ch = 30;
-    int ptick = app.playing ? player_tick(app.pl) : -1;
+    int ptick = app.playing ? player_tick(app.pl) : app.show_tick;
     int si = 0;
     float chart_bottom = area.y + area.height * 0.55f;
+    /* a long song: the rows follow the music */
+    int rows = (int)((chart_bottom - y) / ch) + 1, nrows = (app.s.nmeasures + 3) / 4, row0 = 0, mcur = -1;
+    if (rows < 1) rows = 1;
+    for (int m = 0; ptick >= 0 && m < app.s.nmeasures; m++) if (app.s.mstart[m] <= ptick) mcur = m;
+    if (mcur >= 0 && nrows > rows) {
+        row0 = mcur / 4 - rows / 2;
+        if (row0 > nrows - rows) row0 = nrows - rows;
+        if (row0 < 0) row0 = 0;
+    }
     for (int m = 0; m < app.s.nmeasures; m++) {
-        float cx = x + (m % 4) * cw, cy = y + (m / 4) * ch;
-        if (cy > chart_bottom) { text("...", x, cy, 18, INK); break; }
+        float cx = x + (m % 4) * cw, cy = y + (m / 4 - row0) * ch;
+        if (m / 4 >= row0 + rows) { text("...", x, cy, 18, INK); break; }
         int a = app.s.mstart[m], b = m + 1 < app.s.nmeasures ? app.s.mstart[m + 1] : app.s.end_tick + 1;
         int cur = ptick >= a && ptick < b;
-        DrawRectangleRec((Rectangle){cx, cy, cw - 4, ch - 4}, cur ? Fade(HILITE, 0.6f) : (Color){255, 251, 238, 255});
-        DrawRectangleLinesEx((Rectangle){cx, cy, cw - 4, ch - 4}, 1, Fade(INK, 0.4f));
+        if (m / 4 >= row0) DrawRectangleRec((Rectangle){cx, cy, cw - 4, ch - 4}, cur ? Fade(HILITE, 0.6f) : (Color){255, 251, 238, 255});
+        if (m / 4 >= row0) DrawRectangleLinesEx((Rectangle){cx, cy, cw - 4, ch - 4}, 1, Fade(INK, 0.4f));
         char cell[64] = "";
         for (; si < g->nslots && g->slots[si].start < b; si++) {
             if (g->slots[si].start < a) continue;
@@ -519,7 +553,7 @@ static void draw_side(Rectangle area) {
             strncat(cell, nm, sizeof cell - strlen(cell) - 1);
         }
         if (!cell[0]) strcpy(cell, "-");
-        text(cell, cx + 6, cy + 5, 17, INK);
+        if (m / 4 >= row0) text(cell, cx + 6, cy + 5, 17, INK);
     }
     reg("diagrams", (Rectangle){x - 6, area.y + area.height * 0.55f + 30, area.width - 16, area.height * 0.45f - 34});
     /* diagrams of the chords used */
@@ -532,10 +566,14 @@ static void draw_side(Rectangle area) {
         if (!dup) { vi[nu] = g->slots[i].voicing; uniq[nu++] = g->slots[i].shape; }
     }
     float dw = (area.width - 28) / 5.0f;
+    const ChordSlot *now = NULL;   /* the chord being played: its diagram is lit */
+    for (int i = 0; ptick >= 0 && i < g->nslots; i++) if (g->slots[i].start <= ptick && ptick < g->slots[i].start + g->slots[i].len) now = &g->slots[i];
     for (int i = 0; i < nu; i++) {
         float ddx = x + (i % 5) * dw, ddy = dy + (i / 5) * (dw * 1.35f);
         if (ddy + dw * 1.25f > area.y + area.height) break;
         char nm[24]; chord_name(&uniq[i], nm, g->capo ? 0 : fl);
+        if (now && now->shape.root == uniq[i].root && now->shape.quality == uniq[i].quality)
+            DrawRectangleRec((Rectangle){ddx - 2, ddy - 3, dw - 6, dw * 1.3f}, Fade(HILITE, 0.35f));
         draw_diagram(guitar_voicing(&app.db, uniq[i].root, uniq[i].quality, vi[i]), nm, ddx, ddy, dw - 8);
     }
 }
@@ -664,8 +702,8 @@ int main(int argc, char **argv) {
             if (!strcmp(d->act, "open")) { open_file(d->arg); poll_loading(); }
             else if (!strcmp(d->act, "play")) start_playback();
             else if (!strcmp(d->act, "stop")) stop();
-            else if (!strcmp(d->act, "level")) { app.level = !strcmp(d->arg, "normal") ? LEVEL_NORMAL : !strcmp(d->arg, "difficult") ? LEVEL_HARD : LEVEL_EASY; if (app.playing) { double t = player_time(app.pl); start_playback(); player_seek(app.pl, t); } }
-            else if (!strcmp(d->act, "strum")) { int k = strum_kind_parse(d->arg); if (k >= 0) app.strum_kind = k; if (app.playing) { double t = player_time(app.pl); start_playback(); player_seek(app.pl, t); } }
+            else if (!strcmp(d->act, "level")) { app.level = !strcmp(d->arg, "normal") ? LEVEL_NORMAL : !strcmp(d->arg, "difficult") ? LEVEL_HARD : LEVEL_EASY; restart_playback(); }
+            else if (!strcmp(d->act, "strum")) { int k = strum_kind_parse(d->arg); if (k >= 0) app.strum_kind = k; restart_playback(); }
             else if (!strcmp(d->act, "point")) g_demo_hover = atoi(d->arg);
             else if (!strcmp(d->act, "click") || !strcmp(d->act, "move") || !strcmp(d->act, "openclick") || !strcmp(d->act, "saveclick")) {
                 /* glide the pointer to a button or area, then (click*) press it */
@@ -724,19 +762,19 @@ int main(int argc, char **argv) {
         bx += 100;
         if (button(app.playing ? "Stop" : "Play", bx, 10, 80, 34, app.playing)) { if (app.playing) stop(); else start_playback(); }
         bx += 90;
-        if (button("Melody", bx, 10, 84, 34, app.play_melody)) { app.play_melody = !app.play_melody; if (app.playing) start_playback(); }
+        if (button("Melody", bx, 10, 84, 34, app.play_melody)) { app.play_melody = !app.play_melody; restart_playback(); }
         bx += 90;
-        if (button("Chords", bx, 10, 84, 34, app.play_chords)) { app.play_chords = !app.play_chords; if (app.playing) start_playback(); }
+        if (button("Chords", bx, 10, 84, 34, app.play_chords)) { app.play_chords = !app.play_chords; restart_playback(); }
         bx += 90;
         if (app.loaded && app.s.nacc > 0) {
             /* the score's own piano part: played together with the melody, never on its own */
-            if (button("Piano", bx, 10, 76, 34, app.play_piano)) { app.play_piano = !app.play_piano; if (app.playing) start_playback(); }
+            if (button("Piano", bx, 10, 76, 34, app.play_piano)) { app.play_piano = !app.play_piano; restart_playback(); }
             bx += 82;
         }
         bx += 10;
         for (int l = 0; l < NLEVELS; l++) {
             static const char *L[] = {"Easy", "Normal", "Difficult"};
-            if (button(L[l], bx, 10, 84, 34, app.level == l)) { app.level = l; if (app.playing) start_playback(); }
+            if (button(L[l], bx, 10, 84, 34, app.level == l)) { app.level = l; restart_playback(); }
             bx += 88;
         }
         bx += 10;
