@@ -373,6 +373,7 @@ int theory_suggest(const Score *s, const GuitarDB *db, int level, int grain, Sug
     double *fits = malloc(sizeof(double) * nseg), *bestfits = malloc(sizeof(double) * nseg);
     Cand *cand = malloc(sizeof(Cand) * 12 * Q_COUNT), *bestcand = malloc(sizeof(Cand) * 12 * Q_COUNT);
     double best = -1e18; int bestcapo = 0, bestn = 0;
+    int barres0 = 0;           /* barre chords without a capo */
     int own = s->sheet_capo;   /* the capo the sheet itself asks for */
     int maxcapo = level == LEVEL_EASY ? 7 : level == LEVEL_NORMAL ? 5 : 0;
     if (own && level != LEVEL_EASY) maxcapo = own;
@@ -390,12 +391,16 @@ int theory_suggest(const Score *s, const GuitarDB *db, int level, int grain, Sug
         if (capo != own) t -= (capo ? capo : 2) * 0.06 * nseg;  /* a capo is a small inconvenience, and so is another one than the sheet's */
         if (level == LEVEL_NORMAL && maxcapo > 0 && !own) {
             /* barre chords are allowed here, but a capo that saves many of them is worth it */
+            int barres = 0;
             for (int j = 0; j < nseg; j++) {
                 const ScChord *c = &cand[path[j]].c;
                 int sr = ((c->root - capo) % 12 + 12) % 12;
                 const Voicing *v = guitar_voicing(db, sr, c->quality, guitar_pick(db, sr, c->quality, level));
-                if (v && !v->open) t -= 0.4;
+                if (v && !v->open) barres++;
             }
+            if (!capo) barres0 = barres;
+            else if (3 * barres > barres0) continue;   /* it must take most of them away */
+            t -= 0.4 * barres;
         }
         if (t > best + 1e-9) {
             best = t; bestcapo = capo; bestn = nc;
