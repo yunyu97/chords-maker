@@ -7,6 +7,7 @@
  */
 #include "ocr.h"
 #include "roadmarks.h"
+#include "pick.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -60,11 +61,13 @@ static int trace_dot(const Bin *b, int cx, int last, int hd, double maxgap) {
 
 /* what has been read so far, over all pages */
 typedef struct { int page; double y, hd; } JRow;
+typedef struct { int row; TabPick p; } JPick;
 typedef struct { int row, tab; OcrWord w; } JChord;   /* tab: over a TAB staff that stands above the row */
 struct JianpuDoc {
     EvList *rows; JRow *info; int nrows, cap;      /* one event list per row of music */
     PendMark pm[1024]; int npm;                    /* repeat endings, D.C. and so on; list = row */
     JChord *chords; int nchords, capchords;        /* chord names above the rows */
+    JPick *picks; int npicks, cappicks;            /* the picking on the TAB above a row */
     int have_key, tonic, ts_num, ts_den, tempo;    /* from the header, normally on the first page only */
     int repeat_next;                               /* a "|:" at the end of a row belongs to the next one */
 };
@@ -624,6 +627,14 @@ int jianpu_read_page(const Bin *b, int page, JianpuDoc *doc, Score *s) {
         OcrWord w[64];
         int nw = 0, tab = -1;
         for (int i = 0; i < nts; i++) if (ts[i].nlines == 6 && ts[i].y[0] > yprev && ts[i].y[5] < y) tab = i;
+        if (tab >= 0) {
+            TabPick tp[256];
+            int np = tab_read_picks(b, &ts[tab], tp, 256);
+            for (int k = 0; k < np; k++) {
+                if (doc->npicks == doc->cappicks) { doc->cappicks = doc->cappicks ? doc->cappicks * 2 : 256; doc->picks = realloc(doc->picks, sizeof(JPick) * doc->cappicks); }
+                doc->picks[doc->npicks].row = q; doc->picks[doc->npicks].p = tp[k]; doc->npicks++;
+            }
+        }
         if (tab >= 0) nw = ocr_chord_symbols_tab(b, c, nc, labels, &ts[tab], q > row0 ? (int)(yprev + 0.6 * hd) : 0, w, 64);
         else nw = ocr_chords_in_rect(b, c, nc, labels, 0, (int)(y - 3.2 * hd), b->w - 1, (int)(y - 1.0 * hd), (int)(1.6 * hd), w, 64);
         for (int k = 0; k < nw; k++) {
@@ -658,7 +669,7 @@ int jianpu_rows_under(const JianpuDoc *doc, const Staff *st, int ns) {
 
 void jianpu_free(JianpuDoc *doc) {
     for (int q = 0; q < doc->nrows; q++) free(doc->rows[q].e);
-    free(doc->rows); free(doc->info); free(doc->chords); free(doc);
+    free(doc->rows); free(doc->info); free(doc->chords); free(doc->picks); free(doc);
 }
 
 /* all pages read: lay the rows out in time, one after the other */
@@ -710,6 +721,11 @@ int jianpu_finish(JianpuDoc *doc, Score *s) {
             cs->start = at >= 0 ? at : s->notes[best].start; cs->chord = w->chord;
             snprintf(cs->text, sizeof cs->text, "%s", w->text);
             cs->box.page = r->page; cs->box.x = w->x0; cs->box.y = w->y0; cs->box.w = w->x1 - w->x0; cs->box.h = w->y1 - w->y0;
+        }
+        for (int i = 0; i < doc->npicks;) {
+            TabPick tp[256]; int n = 0, row = doc->picks[i].row;
+            while (i < doc->npicks && doc->picks[i].row == row) { if (n < 256) tp[n++] = doc->picks[i].p; i++; }
+            picks_to_score(s, tp, n, anc, nanc, row);
         }
         free(anc);
         got = s->nnotes > 0;

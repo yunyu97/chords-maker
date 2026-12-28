@@ -8,14 +8,39 @@
 
 static const int OPEN_STRING[6] = {64, 59, 55, 50, 45, 40};   /* standard tuning, top line = high E */
 
-typedef struct { int x0, y0, x1, y1, id; int digit; int string; float dist; } Dg;
+typedef TabDigit Dg;
 
 static int dg_cmp(const void *a, const void *b) { return ((const Dg *)a)->x0 - ((const Dg *)b)->x0; }
 
-int read_tab_staff(const Bin *orig, const Bin *nb, const Comp *c, int nc, const Staff *st, int page, EvList *out) {
+/* the digit in a box: staff-free pieces, plus the line rows restored where a stroke continues */
+int tab_glyph(const Bin *orig, const Bin *nb, const Staff *st, int x0, int y0, int x1, int y1, float *dist) {
+    int w = x1 - x0 + 1, h = y1 - y0 + 1;
+        /* glyph = staff-free pieces, plus the line rows restored where a digit stroke
+           continues above or below them */
+        unsigned char *bm = calloc((size_t)w * h, 1);
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) bm[y * w + x] = BIN(nb, x0 + x, y0 + y);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                if (bm[y * w + x] || !BIN(orig, x0 + x, y0 + y)) continue;
+                int up = 0, dn = 0;
+                for (int k = 1; k <= st->t + 2; k++) {
+                    if (y - k >= 0 && bm[(y - k) * w + x]) up = 1;
+                    if (y + k < h && bm[(y + k) * w + x]) dn = 1;
+                }
+                if (up && dn) bm[y * w + x] = 2;
+            }
+        for (int i = 0; i < w * h; i++) bm[i] = bm[i] != 0;
+        if (getenv("SC_DEBUG") && atoi(getenv("SC_DEBUG")) > 2) { for (int y = 0; y < h; y++) { for (int x = 0; x < w; x++) fputc(bm[y * w + x] ? '#' : '.', stderr); fputc('\n', stderr); } }
+        static const int D[] = {'0','1','2','3','4','5','6','7','8','9'};
+        int cp = ocr_classify_bitmap(bm, w, h, D, 10, dist);
+        free(bm);
+    return cp;
+}
+
+int tab_digits(const Bin *orig, const Bin *nb, const Comp *c, int nc, const Staff *st, Dg *dg, int max, double *barx_out, int *nbarx, int maxbar) {
     double d = st->d;
     double top = st->y[0], bot = st->y[5];
-    Dg *dg = malloc(sizeof(Dg) * (nc + 1)); int nd = 0;
+    int nd = 0;
     double barx[256]; int nbar = 0;
     /* the TAB clef (three stacked letters) occupies the start of the staff */
     double hdr = st->x0 + 0.5 * d;
@@ -60,32 +85,15 @@ int read_tab_staff(const Bin *orig, const Bin *nb, const Comp *c, int nc, const 
         Box *q = &bx[k];
         int w = q->x1 - q->x0 + 1, h = q->y1 - q->y0 + 1;
         if (h < 0.35 * d || h > 1.15 * d) continue;
-        /* glyph = staff-free pieces, plus the line rows restored where a digit stroke
-           continues above or below them */
-        unsigned char *bm = calloc((size_t)w * h, 1);
-        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) bm[y * w + x] = BIN(nb, q->x0 + x, q->y0 + y);
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++) {
-                if (bm[y * w + x] || !BIN(orig, q->x0 + x, q->y0 + y)) continue;
-                int up = 0, dn = 0;
-                for (int k = 1; k <= st->t + 2; k++) {
-                    if (y - k >= 0 && bm[(y - k) * w + x]) up = 1;
-                    if (y + k < h && bm[(y + k) * w + x]) dn = 1;
-                }
-                if (up && dn) bm[y * w + x] = 2;
-            }
-        for (int i = 0; i < w * h; i++) bm[i] = bm[i] != 0;
-        if (getenv("SC_DEBUG") && atoi(getenv("SC_DEBUG")) > 2) { for (int y = 0; y < h; y++) { for (int x = 0; x < w; x++) fputc(bm[y * w + x] ? '#' : '.', stderr); fputc('\n', stderr); } }
-        static const int D[] = {'0','1','2','3','4','5','6','7','8','9'};
         float dist;
-        int cp = ocr_classify_bitmap(bm, w, h, D, 10, &dist);
-        free(bm);
+        int cp = tab_glyph(orig, nb, st, q->x0, q->y0, q->x1, q->y1, &dist);
         int v = cp - '0';
         double cy = (q->y0 + q->y1) / 2.0;
         int s = (int)lround((cy - top) / d);
         if (getenv("SC_DEBUG")) fprintf(stderr, "  tab digit %d (d=%.1f) at %d,%d %dx%d string %d\n", v, dist, q->x0, q->y0, w, h, s);
         if (v < 0 || dist > 45) continue;
         if (s < 0 || s > 5 || fabs(cy - st->y[s]) > 0.45 * d) continue;
+        if (nd >= max) break;
         Dg *g = &dg[nd++];
         g->x0 = q->x0; g->y0 = q->y0; g->x1 = q->x1; g->y1 = q->y1; g->id = 0; g->digit = v; g->string = s; g->dist = dist;
     }
@@ -99,6 +107,15 @@ int read_tab_staff(const Bin *orig, const Bin *nb, const Comp *c, int nc, const 
                 dg[i].digit = dg[i].digit * 10 + dg[j].digit; dg[i].x1 = dg[j].x1; dg[j].digit = -1;
             }
     }
+    if (barx_out) { *nbarx = nbar < maxbar ? nbar : maxbar; memcpy(barx_out, barx, sizeof(double) * *nbarx); }
+    return nd;
+}
+
+int read_tab_staff(const Bin *orig, const Bin *nb, const Comp *c, int nc, const Staff *st, int page, EvList *out) {
+    double d = st->d, barx[256];
+    int nbar = 0;
+    Dg *dg = malloc(sizeof(Dg) * (nc + 1));
+    int nd = tab_digits(orig, nb, c, nc, st, dg, nc + 1, barx, &nbar, 256);
     /* events: digits at the same x form a chord */
     int bi = 0;
     for (int i = 0; i < nd; i++) {

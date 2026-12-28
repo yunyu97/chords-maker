@@ -3,7 +3,10 @@
 #define SC_STRUM_H
 #include "score.h"
 
-enum { STRUM_BEATS, STRUM_FOLK, STRUM_EIGHTHS, STRUM_COUNT };
+enum { STRUM_BEATS, STRUM_FOLK, STRUM_EIGHTHS,
+       STRUM_FINGERS,   /* fingerstyle: a picking pattern (pick.h) */
+       STRUM_SHEET,     /* fingerstyle as printed on the sheet's TAB */
+       STRUM_COUNT };
 
 typedef struct {
     int at;          /* ticks from the start of the measure */
@@ -21,7 +24,9 @@ typedef struct {
     Stroke st[32];
 } StrumPattern;
 
-/* the pattern for this score's time signature; kind = STRUM_*. Every kind gives a pattern. */
+/* the pattern for this score's time signature; kind = STRUM_*. Fingerstyle kinds
+ * give the beats; their plucks come from pick_measure (pick.h). */
 void strum_pattern(const Score *s, int kind, StrumPattern *out);
 const char *strum_kind_name(int kind);
+int strum_kind_parse(const char *name);     /* "beats", "folk", "eighths", "fingers", "sheet"; -1 unknown */
 #endif

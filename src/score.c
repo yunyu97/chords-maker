@@ -37,7 +37,7 @@ void score_init(Score *s) {
 }
 
 void score_free(Score *s) {
-    free(s->notes); free(s->chords); free(s->mstart); free(s->acc); free(s->checks);
+    free(s->notes); free(s->chords); free(s->picks); free(s->mstart); free(s->acc); free(s->checks);
     for (int i = 0; i < s->nplines; i++) { free(s->plines[i].x); free(s->plines[i].t); }
     free(s->plines); free(s->marks);
     for (int i = 0; i < s->npages; i++) free(s->page_pix[i]);
@@ -91,6 +91,16 @@ int score_playline_at(const Score *s, int tick, float *x) {
         }
     *x = l->x[l->n - 1];
     return best;
+}
+
+PickMark *score_add_pick(Score *s) {
+    if (s->npicks == s->cappicks) {
+        s->cappicks = s->cappicks ? s->cappicks * 2 : 256;
+        s->picks = realloc(s->picks, s->cappicks * sizeof(PickMark));
+    }
+    PickMark *p = &s->picks[s->npicks++];
+    memset(p, 0, sizeof *p);
+    return p;
 }
 
 ChordSym *score_add_chord(Score *s) {

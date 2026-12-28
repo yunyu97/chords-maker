@@ -34,6 +34,11 @@ size=$(wc -c < "$OUT/t.wav"); [ "$size" -gt 1000000 ] || fail "wav too small"
 # strumming: the folk pattern in 4/4 has up strokes, and they are played
 "$CLI" --strum folk tests/songs/twinkle.abc | grep -q "strum: D  -  D  U  -  U  D  U" || fail "folk strum pattern"
 SC_DEBUG=1 "$CLI" --level easy --with-chords --strum folk --wav "$OUT/s.wav" tests/songs/twinkle.abc 2>&1 >/dev/null | grep -q "36 down strokes, 36 up strokes" || fail "folk strum not played"
+# fingerstyle: the pattern (bass 3 2 3 1 3 2 3), and the picking printed on a TAB
+"$CLI" --level easy --strum fingers tests/songs/twinkle.abc > "$OUT/i.txt"; grep -q "B|--------x---------------x-------|" "$OUT/i.txt" || fail "fingerstyle pattern"
+SC_DEBUG=1 "$CLI" --level easy --with-chords --strum fingers --wav "$OUT/i.wav" tests/songs/twinkle.abc 2>&1 >/dev/null | grep -q "96 plucks" || fail "fingerstyle not played"
+"$CLI" --level normal --strum sheet tests/pages/picking-sheet.png > "$OUT/j.txt"; sed -n '/fingerstyle/,$p' "$OUT/j.txt" | tail -n +2 | tr -d '\r' > "$OUT/k.txt"
+diff "$OUT/k.txt" tests/pages/picking-sheet.txt || fail "picking read from the TAB"
 # difficulty rules: easy uses open shapes only
 "$CLI" --level easy --diagrams examples/four-chords-chord-sheet.png | grep -q "(barre)" && fail "easy level used a barre chord"
 # Chinese file names: reading, and writing every format

@@ -3,6 +3,7 @@
 #include "tsf.h"
 #include "player.h"
 #include "strum.h"
+#include "pick.h"
 #include "util.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,14 +15,15 @@
 #endif
 
 enum { EV_OFF, EV_ON, EV_STRUM };
-typedef struct { long t; int type; int key; float vel; int voicing[6]; int nv; int up; } PEv;
+typedef struct { long t; int type; int key; float vel; int voicing[6]; int nv; int up;
+               int pick, fresh; signed char str[6]; } PEv;   /* pick: 1 + PK_*, 0 for a strum pattern; fresh: a new chord */
 
 #define NPIANO 48
 #define NSTRING 24
 #define KS_MAX 4096
 
 typedef struct { int active, key; double f, t, rel_t; int released; float vel; } PianoVoice;
-typedef struct { int active; float buf[KS_MAX]; int len, pos; float vel, decay, prev; long age; float pan; } StringVoice;
+typedef struct { int active; float buf[KS_MAX]; int len, pos; float vel, decay, prev, damp; long age; float pan; int str; } StringVoice;   /* str: plucked string 0..5, -1 strummed */
 
 struct Player {
     int strum_kind;                /* STRUM_*: how the chords are strummed */
@@ -163,7 +165,28 @@ void player_load(Player *p, const Score *s, const Suggestion *sg, const GuitarDB
                 }
         }
     }
-    if (play_chords && sg && db && sg->nslots > 0) {
+    int npl = 0;
+    if (play_chords && sg && db && sg->nslots > 0 && p->strum_kind >= STRUM_FINGERS) {
+        /* fingerstyle: strings plucked one by one, ringing until plucked again or the chord changes */
+        int ms, me, last = -1;
+        Pluck pl[64];
+        for (int m = 0; measure_span(s, sg, m, &ms, &me); m++) {
+            int n = pick_measure(s, sg, db, p->strum_kind == STRUM_SHEET, m, pl, 64);
+            for (int k = 0; k < n; k++) {
+                PEv e = {0}; e.type = EV_STRUM; e.pick = 1 + pl[k].how; e.up = pl[k].how == PK_UP; e.nv = pl[k].n;
+                for (int q = 0; q < e.nv; q++) { e.voicing[q] = pl[k].midi[q]; e.str[q] = (signed char)pl[k].str[q]; }
+                e.fresh = pl[k].slot != last; last = pl[k].slot;
+                e.vel = pl[k].how >= PK_DOWN ? (pl[k].at % TPQ ? 0.5f : 0.7f) : pl[k].at == 0 ? 1.0f : pl[k].str[0] <= 2 ? 0.85f : 0.72f;
+                int np = play_spans_perf(p->spans, p->nspans, ms + pl[k].at, pt, 256);
+                for (int r = 0; r < np; r++) {
+                    e.t = tick_to_sample(p, pt[r]);
+                    add_ev(p, e); npl++;
+                    long e2 = tick_to_sample(p, pt[r] + TPQ);
+                    if (e2 > end) end = e2;
+                }
+            }
+        }
+    } else if (play_chords && sg && db && sg->nslots > 0) {
         /* the strum pattern, measure by measure; each stroke plays the chord in effect there */
         StrumPattern pat;
         strum_pattern(s, p->strum_kind, &pat);
@@ -209,7 +232,8 @@ void player_load(Player *p, const Score *s, const Suggestion *sg, const GuitarDB
     if (getenv("SC_DEBUG")) {
         int nd = 0, nu = 0;
         for (int i = 0; i < p->nev; i++) if (p->ev[i].type == EV_STRUM) { if (p->ev[i].up) nu++; else nd++; }
-        fprintf(stderr, "player: %d down strokes, %d up strokes (strum %d)\n", nd, nu, p->strum_kind);
+        if (npl) fprintf(stderr, "player: %d plucks (%s)\n", npl, strum_kind_name(p->strum_kind));
+        else fprintf(stderr, "player: %d down strokes, %d up strokes (strum %d)\n", nd, nu, p->strum_kind);
     }
     p->length = end + p->rate * 2;
 }
@@ -233,6 +257,15 @@ static void piano_off(Player *p, int key) {
 }
 
 static void strum(Player *p, const PEv *e) {
+    /* a string sounds one note at a time; a new chord lifts the fingers off the old one */
+    if (e->pick)
+        for (int i = 0; i < NSTRING; i++) {
+            StringVoice *s = &p->sv[i];
+            if (!s->active) continue;
+            int again = e->fresh || s->str < 0;
+            for (int k = 0; k < e->nv; k++) if (s->str == e->str[k]) again = 1;
+            if (again) s->damp = 0.9992f;
+        }
     for (int k = 0; k < e->nv; k++) {
         int slot = -1; long oldest = -1;
         for (int i = 0; i < NSTRING; i++) {
@@ -254,8 +287,10 @@ static void strum(Player *p, const PEv *e) {
         /* negative age = waiting for its strum delay: a down stroke reaches the low strings
            first, an up stroke (quicker, lighter) the high strings */
         int order = e->up ? (e->nv - 1 - k) : k;
-        s->age = -(long)(order * p->rate * (e->up ? 0.008 : 0.012));
-        s->pan = 0.3f + 0.08f * k;
+        s->age = -(long)(order * p->rate * (e->pick == 1 ? 0 : e->pick == 2 ? 0.028 : e->up ? 0.008 : 0.012));
+        s->str = e->pick ? e->str[k] : -1;
+        s->damp = 1;
+        s->pan = 0.3f + 0.08f * (e->pick ? e->str[k] : k);
         s->active = 1;
     }
 }
@@ -297,11 +332,12 @@ static void render_block(Player *p, float *out, int n) {
             s->buf[a] = s->decay * 0.5f * (s->buf[a] + s->buf[b]);
             s->pos = b;
             float x = y * s->vel;
+            s->vel *= s->damp;
             out[2 * j] += x * (1.0f - s->pan);
             out[2 * j + 1] += x * s->pan;
             s->age++;
         }
-        if (s->age > p->rate * 4) s->active = 0;
+        if (s->age > p->rate * 4 || s->vel < 1e-4f) s->active = 0;
     }
 }
 

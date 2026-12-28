@@ -48,6 +48,12 @@ int read_notation_staff(const Bin *orig, const Bin *nb, const Integral *I, const
 /* reads one TAB staff: events with pitches (rhythm from stems if present, else from spacing) */
 int read_tab_staff(const Bin *orig, const Bin *nb, const Comp *c, int nc, const Staff *st, int page, EvList *out);
 
+/* the fret numbers on a TAB staff, left to right (two-digit frets joined; digit -1 = joined into another);
+ * barx (optional, maxbar entries) receives the bar lines */
+typedef struct { int x0, y0, x1, y1, id; int digit; int string; float dist; } TabDigit;   /* string 0 = top line */
+int tab_glyph(const Bin *orig, const Bin *nb, const Staff *st, int x0, int y0, int x1, int y1, float *dist);   /* '0'..'9' */
+int tab_digits(const Bin *orig, const Bin *nb, const Comp *c, int nc, const Staff *st, TabDigit *dg, int max, double *barx, int *nbarx, int maxbar);
+
 /* horizontal position -> score time on a melody staff (bar lines and note starts) */
 typedef struct { int staff; double x; int tick; } Anchor;
 

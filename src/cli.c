@@ -7,6 +7,7 @@
 #include "theory.h"
 #include "sheet.h"
 #include "strum.h"
+#include "pick.h"
 #include "guitar.h"
 #include "player.h"
 #include "omr.h"
@@ -28,7 +29,8 @@ static void usage(void) {
          "  --notes              print the recognised notes\n"
          "  --ignore-printed     ignore chord symbols printed in the score\n"
          "  --transpose N        transpose by N semitones before suggesting chords\n"
-         "  --strum P            how the chords are strummed: beats (default), folk or eighths\n"
+         "  --strum P            how the chords are strummed: beats (default), folk, eighths,\n"
+         "                       fingers (fingerstyle) or sheet (the picking printed on the sheet's TAB)\n"
          "  --rescan             read the page again in other ways to fill in measures that do not add up\n"
          "  --sheet FILE.png     write the page(s) with the suggested chords written above the music\n"
          "  --midi FILE          write a MIDI file (melody + chords of the chosen level)\n"
@@ -59,7 +61,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--ignore-printed")) ignore_printed = 1;
         else if (!strcmp(a, "--notes")) shownotes = 1;
         else if (!strcmp(a, "--rescan")) rescan = 1;
-        else if (!strcmp(a, "--strum")) { i++; strum_kind = !strcmp(v, "folk") ? STRUM_FOLK : !strcmp(v, "eighths") ? STRUM_EIGHTHS : STRUM_BEATS; }
+        else if (!strcmp(a, "--strum")) { i++; strum_kind = strum_kind_parse(v); if (strum_kind < 0) { fprintf(stderr, "--strum: beats, folk, eighths, fingers or sheet\n"); return 2; } }
         else if (!strcmp(a, "--sheet")) { i++; sheet = v; }
         else if (!strcmp(a, "--transpose")) { i++; transpose = atoi(v); }
         else if (!strcmp(a, "--tempo")) { i++; tempo = atoi(v); }
@@ -94,11 +96,35 @@ int main(int argc, char **argv) {
     for (int l = 0; l < NLEVELS; l++) theory_suggest(&s, &db, l, grain, &sg[l]);
 
     report_print(stdout, &s, sg, &db, level, diagrams, shownotes);
-    {
+    if (strum_kind >= STRUM_FINGERS) {
+        /* fingerstyle: the first measures as TAB; x = a string of the held chord, a number = a fret */
+        const Suggestion *g = &sg[level >= 0 ? level : LEVEL_NORMAL];
+        if (strum_kind == STRUM_SHEET && !s.npicks) printf("\n(no picking is printed on this sheet: using the pattern)\n");
+        printf("\n== fingerstyle ==  (%s; x = pluck this string of the chord, a number = this fret, ~ = roll, ^ = strum down, v = strum up)\n", strum_kind_name(strum_kind));
+        int ms, me, unit = TPQ / 4;
+        for (int m = 0; measure_span(&s, g, m, &ms, &me); m++) {
+            Pluck pl[64];
+            int n = pick_measure(&s, g, &db, strum_kind == STRUM_SHEET, m, pl, 64), w = (me - ms) / unit;
+            if (w > 48) w = 48;
+            printf(" m%d\n", m + 1);
+            for (int str = 5; str >= 0; str--) {
+                char row[128]; memset(row, '-', sizeof row);
+                for (int k = 0; k < n; k++)
+                    for (int q = 0; q < pl[k].n; q++) {
+                        int at = pl[k].at / unit;
+                        if (pl[k].str[q] != str || at >= w) continue;
+                        if (pl[k].how) row[at * 2] = "x~^v"[pl[k].how];
+                        else if (!pl[k].exact[q]) row[at * 2] = 'x';
+                        else { if (pl[k].fret[q] > 9) { row[at * 2] = '1'; row[at * 2 + 1] = (char)('0' + pl[k].fret[q] % 10); } else row[at * 2] = (char)('0' + pl[k].fret[q]); }
+                    }
+                printf("  %c|%.*s|\n", "EADGBe"[str], w * 2, row);
+            }
+        }
+    } else {
         /* how the guitar part is strummed: D = down stroke, U = up stroke, - = let ring */
         StrumPattern pat;
         strum_pattern(&s, strum_kind, &pat);
-        printf("\n== strumming ==  (%s; D = down, U = up, - = let it ring; --strum beats|folk|eighths)\n count:", pat.name);
+        printf("\n== strumming ==  (%s; D = down, U = up, - = let it ring; --strum beats|folk|eighths|fingers|sheet)\n count:", pat.name);
         for (int i = 0; i < pat.nslots; i++) printf(" %-2s", pat.count[i]);
         printf("\n strum:");
         for (int i = 0; i < pat.nslots; i++) printf(" %c ", pat.grid[i]);

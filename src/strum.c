@@ -9,14 +9,21 @@
 #include <stdio.h>
 
 const char *strum_kind_name(int kind) {
-    static const char *N[STRUM_COUNT] = {"Beats", "Folk", "Eighths"};
+    static const char *N[STRUM_COUNT] = {"Beats", "Folk", "Eighths", "Fingers", "As printed"};
     return kind >= 0 && kind < STRUM_COUNT ? N[kind] : "Beats";
+}
+
+int strum_kind_parse(const char *name) {
+    static const char *N[STRUM_COUNT] = {"beats", "folk", "eighths", "fingers", "sheet"};
+    for (int i = 0; i < STRUM_COUNT; i++) if (!strcmp(name, N[i])) return i;
+    return -1;
 }
 
 void strum_pattern(const Score *s, int kind, StrumPattern *o) {
     memset(o, 0, sizeof *o);
     if (kind < 0 || kind >= STRUM_COUNT) kind = STRUM_BEATS;
     o->name = strum_kind_name(kind);
+    if (kind >= STRUM_FINGERS) kind = STRUM_BEATS;
     int num = s->ts_num > 0 ? s->ts_num : 4, den = s->ts_den > 0 ? s->ts_den : 4;
     int compound = den == 8 && num % 3 == 0 && num >= 6;
     int eighth = TPQ / 2;

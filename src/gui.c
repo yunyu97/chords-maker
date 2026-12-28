@@ -18,6 +18,7 @@
 #include "uifont.h"
 #include "sheet.h"
 #include "strum.h"
+#include "pick.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,7 +53,8 @@ typedef struct {
     double tempo_scale;
     Texture2D pages[16]; int npages;
     int sheet_chords;   /* the suggested chords written on the page view */
-    int strum_kind;     /* STRUM_*: how the guitar strums (shown in the side panel) */
+    int strum_kind;     /* STRUM_*: how the guitar plays the chords (shown in the side panel) */
+    int strum_chosen;   /* picked by the user: keep it for the next sheet */
     const char *hint; Vector2 hint_at;   /* a tooltip to draw on top this frame */
     int hover_slot; Vector2 hover_at;    /* a chord name on the sheet under the mouse (-1 none) */
     float scroll;
@@ -212,6 +214,9 @@ static void poll_loading(void) {
     }
     TM("page textures");
     app.scroll = 0;
+    /* a sheet that prints how to pick or strum is played that way, unless another way was chosen */
+    if (app.s.npicks && !app.strum_chosen) app.strum_kind = STRUM_SHEET;
+    if (!app.s.npicks && app.strum_kind == STRUM_SHEET) app.strum_kind = app.strum_chosen ? STRUM_FINGERS : STRUM_BEATS;
     app.sheet_chords = app.s.nchords == 0;   /* printed chord names are already on the page */
     int nn = 0; for (int i = 0; i < app.s.nnotes; i++) if (app.s.notes[i].npitch) nn++;
     char again[96] = "";
@@ -360,6 +365,55 @@ static void draw_page_view(Rectangle area) {
     if (app.scroll < 0) app.scroll = 0; if (app.scroll > maxs) app.scroll = maxs;
 }
 
+/* fingerstyle: measure m as a small TAB, high E on top; now = ticks into it while playing, else -1 */
+static void draw_picking(const Suggestion *g, int m, int now, float x, float y, float w, float h) {
+    Pluck pl[64];
+    int ms, me;
+    if (!measure_span(&app.s, g, m, &ms, &me) || me <= ms) return;
+    int n = pick_measure(&app.s, g, &app.db, app.strum_kind == STRUM_SHEET, m, pl, 64);
+    int beat = TPQ * 4 / (app.s.ts_den > 0 ? app.s.ts_den : 4), len = me - ms;
+    if (w > 300) w = 300;
+    float top = y + 21, gap = (h - 27) / 5, in = 14, px = (w - in) / len;
+    DrawRectangleRec((Rectangle){x, y, w, h}, (Color){255, 251, 238, 255});
+    for (int t = 0, b = 1; t < len; t += beat, b++) {
+        char num[8]; snprintf(num, sizeof num, "%d", b);
+        text(num, x + in + t * px - text_w(num, 13) / 2, y + 1, 13, Fade(INK, 0.7f));
+    }
+    for (int k = 0; k < 6; k++) DrawLineEx((Vector2){x, top + k * gap}, (Vector2){x + w, top + k * gap}, 1, Fade(INK, 0.35f));
+    int cur = -1;
+    for (int i = 0; i < n; i++) if (now >= 0 && pl[i].at <= now) cur = i;
+    for (int i = 0; i < n; i++) {
+        float cx = x + in + pl[i].at * px;
+        Color col = i == cur ? ACCENT : INK;
+        if (i == cur) DrawRectangleRec((Rectangle){cx - 8, y + 16, 16, h - 17}, Fade(HILITE, 0.6f));
+        if (!pl[i].n) continue;
+        float hi = top + (5 - pl[i].str[pl[i].n - 1]) * gap, lo = top + (5 - pl[i].str[0]) * gap;
+        if (pl[i].how != PK_PLUCK) {
+            /* an arrow over the strings, as on song sheets: up the page = low strings first */
+            if (pl[i].how == PK_ROLL) {
+                Vector2 a = {cx, lo + 2};
+                for (float v = lo + 2; v > hi + 4;) { v -= 3; Vector2 b = {cx + (((int)((lo + 2 - v) / 3)) % 2 ? 2.5f : -2.5f), v}; DrawLineEx(a, b, 1.5f, col); a = b; }
+            } else DrawLineEx((Vector2){cx, lo + 2}, (Vector2){cx, hi - 2}, 1.8f, col);
+            if (pl[i].how == PK_UP) DrawTriangle((Vector2){cx - 4, lo - 4}, (Vector2){cx, lo + 4}, (Vector2){cx + 4, lo - 4}, col);
+            else DrawTriangle((Vector2){cx + 4, hi + 4}, (Vector2){cx, hi - 4}, (Vector2){cx - 4, hi + 4}, col);
+            continue;
+        }
+        if (pl[i].n > 1) DrawLineEx((Vector2){cx, lo}, (Vector2){cx, hi}, 1, Fade(col, 0.6f));
+        for (int q = 0; q < pl[i].n; q++) {
+            float cy = top + (5 - pl[i].str[q]) * gap;
+            if (pl[i].exact[q]) {
+                char f[8]; snprintf(f, sizeof f, "%d", pl[i].fret[q]);
+                float tw = text_w(f, 14);
+                DrawRectangleRec((Rectangle){cx - tw / 2 - 1, cy - 5, tw + 2, 10}, (Color){255, 251, 238, 255});
+                text(f, cx - tw / 2, cy - 8, 14, col);
+            } else {
+                DrawLineEx((Vector2){cx - 4, cy - 4}, (Vector2){cx + 4, cy + 4}, 1.8f, col);
+                DrawLineEx((Vector2){cx - 4, cy + 4}, (Vector2){cx + 4, cy - 4}, 1.8f, col);
+            }
+        }
+    }
+}
+
 static void draw_side(Rectangle area) {
     DrawRectangleRec(area, PANEL);
     float x = area.x + 14, y = area.y + 10;
@@ -385,29 +439,39 @@ static void draw_side(Rectangle area) {
     else text(app.level == LEVEL_EASY ? "Open chords only" : app.level == LEVEL_NORMAL ? "Barre chords allowed" : "Best-matching chords", x, y, 17, ACCENT);
     y += 26;
     {
-        /* how the guitar strums: the pattern of one measure, the stroke being played lit */
+        /* how the guitar plays: the pattern of one measure, the stroke being played lit */
         StrumPattern pat;
         strum_pattern(&app.s, app.strum_kind, &pat);
-        reg("strum", (Rectangle){x - 6, y, area.width - 16, 46});
-        text("Strum", x, y + 14, 17, INK);
+        int fingers = app.strum_kind >= STRUM_FINGERS;
+        float sh = fingers ? 84 : 46;
+        reg("strum", (Rectangle){x - 6, y, area.width - 16, sh});
+        text(fingers ? "Pick" : "Strum", x, y + 14, 17, INK);
         char bl[48]; snprintf(bl, sizeof bl, "%s", pat.name);
         if (button(bl, x + 54, y + 6, 96, 32, 0)) {
-            app.strum_kind = (app.strum_kind + 1) % STRUM_COUNT;
+            do app.strum_kind = (app.strum_kind + 1) % STRUM_COUNT; while (app.strum_kind == STRUM_SHEET && !app.s.npicks);
+            app.strum_chosen = 1;
             if (app.playing) { double t = player_time(app.pl); start_playback(); player_seek(app.pl, t); }
         }
-        if (CheckCollisionPointRec(mouse_pos(), (Rectangle){x + 54, y + 6, 96, 32}))
-            { app.hint = "How the chords are strummed (click to change):\nBeats: a down stroke on every beat\nFolk: D - D U - U D U (in 4/4)\nEighths: down on the beat, up on the \"and\""; app.hint_at = mouse_pos(); }
-        /* which slot is sounding */
-        int cur = -1;
-        int pt = app.playing ? player_tick(app.pl) : app.show_tick;
-        if (pt >= 0 && app.s.nmeasures > 0 && app.play_chords) {
-            int m = 0; while (m + 1 < app.s.nmeasures && app.s.mstart[m + 1] <= pt) m++;
-            int ms = app.s.mstart[m], me = m + 1 < app.s.nmeasures ? app.s.mstart[m + 1] : app.s.end_tick;
-            int ml = score_measure_len(&app.s), shift = me - ms < ml ? ml - (me - ms) : 0;
-            int off = pt - ms + shift;
-            if (off >= 0 && pat.slot > 0) cur = off / pat.slot;
-            if (cur >= pat.nslots) cur = -1;
+        if (CheckCollisionPointRec(mouse_pos(), (Rectangle){x + 54, y + 6, 96, 32})) {
+            app.hint = app.s.npicks ? "How the guitar plays the chords (click to change):\nBeats: a down stroke on every beat\nFolk: D - D U - U D U (in 4/4)\nEighths: down on the beat, up on the \"and\"\nFingers: fingerstyle, one string after another\nAs printed: the picking and strumming on this sheet's TAB"
+                                    : "How the guitar plays the chords (click to change):\nBeats: a down stroke on every beat\nFolk: D - D U - U D U (in 4/4)\nEighths: down on the beat, up on the \"and\"\nFingers: fingerstyle, one string after another";
+            app.hint_at = mouse_pos();
         }
+        /* which slot is sounding */
+        int cur = -1, mnow = 0, off = -1;
+        int pt = app.playing ? player_tick(app.pl) : app.show_tick;
+        if (pt >= 0 && app.s.nmeasures > 0) {
+            while (mnow + 1 < app.s.nmeasures && app.s.mstart[mnow + 1] <= pt) mnow++;
+            int ms = app.s.mstart[mnow], me = mnow + 1 < app.s.nmeasures ? app.s.mstart[mnow + 1] : app.s.end_tick;
+            int ml = score_measure_len(&app.s), shift = me - ms < ml ? ml - (me - ms) : 0;
+            if (app.play_chords) {
+                off = pt - ms;
+                if (off + shift >= 0 && pat.slot > 0) cur = (off + shift) / pat.slot;
+                if (cur >= pat.nslots) cur = -1;
+            }
+        }
+        if (fingers) draw_picking(g, mnow, off, x + 160, y + 2, area.x + area.width - 14 - (x + 160), sh - 6);
+        else {
         float gx = x + 160, cw2 = (area.x + area.width - 14 - gx) / (pat.nslots > 0 ? pat.nslots : 1);
         if (cw2 > 34) cw2 = 34;
         for (int i = 0; i < pat.nslots; i++) {
@@ -429,7 +493,8 @@ static void draw_side(Rectangle area) {
                 DrawLineEx((Vector2){ax - 4, (top + bot) / 2}, (Vector2){ax + 4, (top + bot) / 2}, 1.5f, Fade(INK, 0.35f));
             }
         }
-        y += 48;
+        }
+        y += sh + 2;
     }
     reg("chart", (Rectangle){x - 6, y - 4, area.width - 16, area.y + area.height * 0.55f - y + 34});
     reg("info", (Rectangle){x - 6, area.y + 36, area.width - 16, 26});
@@ -542,7 +607,7 @@ int main(int argc, char **argv) {
             i += 2;
         }
         else if (!strcmp(argv[i], "--mouse") && i + 2 < argc) { mouse_x = atoi(argv[i + 1]); mouse_y = atoi(argv[i + 2]); i += 2; }
-        else if (!strcmp(argv[i], "--strum") && i + 1 < argc) { i++; app.strum_kind = !strcmp(argv[i], "folk") ? STRUM_FOLK : !strcmp(argv[i], "eighths") ? STRUM_EIGHTHS : STRUM_BEATS; }
+        else if (!strcmp(argv[i], "--strum") && i + 1 < argc) { i++; int k = strum_kind_parse(argv[i]); if (k >= 0) { app.strum_kind = k; app.strum_chosen = 1; } }
         else if (!strcmp(argv[i], "--at") && i + 1 < argc) app.show_tick = (int)(atof(argv[++i]) * TPQ);
         else if (!strcmp(argv[i], "--level") && i + 1 < argc) { i++; app.level = !strcmp(argv[i], "normal") ? LEVEL_NORMAL : !strcmp(argv[i], "difficult") ? LEVEL_HARD : LEVEL_EASY; }
         else file = argv[i];
@@ -600,7 +665,7 @@ int main(int argc, char **argv) {
             else if (!strcmp(d->act, "play")) start_playback();
             else if (!strcmp(d->act, "stop")) stop();
             else if (!strcmp(d->act, "level")) { app.level = !strcmp(d->arg, "normal") ? LEVEL_NORMAL : !strcmp(d->arg, "difficult") ? LEVEL_HARD : LEVEL_EASY; if (app.playing) { double t = player_time(app.pl); start_playback(); player_seek(app.pl, t); } }
-            else if (!strcmp(d->act, "strum")) { app.strum_kind = !strcmp(d->arg, "folk") ? STRUM_FOLK : !strcmp(d->arg, "eighths") ? STRUM_EIGHTHS : STRUM_BEATS; if (app.playing) { double t = player_time(app.pl); start_playback(); player_seek(app.pl, t); } }
+            else if (!strcmp(d->act, "strum")) { int k = strum_kind_parse(d->arg); if (k >= 0) app.strum_kind = k; if (app.playing) { double t = player_time(app.pl); start_playback(); player_seek(app.pl, t); } }
             else if (!strcmp(d->act, "point")) g_demo_hover = atoi(d->arg);
             else if (!strcmp(d->act, "click") || !strcmp(d->act, "move") || !strcmp(d->act, "openclick") || !strcmp(d->act, "saveclick")) {
                 /* glide the pointer to a button or area, then (click*) press it */

@@ -61,6 +61,15 @@ typedef struct {
     SrcBox box;
 } ChordSym;
 
+/* picking printed on a TAB under the chords: strings played together */
+enum { PK_PLUCK, PK_ROLL, PK_DOWN, PK_UP };   /* fingers, rolled chord (wavy arrow), strum low to high (arrow up the page), high to low */
+typedef struct {
+    int start;             /* tick */
+    int mask;              /* strings, bit 0 = low E */
+    signed char fret[6];   /* printed fret, -1 = the fret of the held chord ("x") */
+    int how;               /* PK_* */
+} PickMark;
+
 /* one line of music on a page (a system: voice + piano, or a single staff, or a jianpu row)
    with a map from time to horizontal position, for the playback bar */
 typedef struct {
@@ -106,6 +115,7 @@ typedef struct {
     Note *notes; int nnotes, capnotes;
     ChordSym *chords; int nchords, capchords;   /* chord symbols printed in the source (as they sound) */
     int sheet_capo;                             /* the printed names are shapes for a capo on this fret; 0 none */
+    PickMark *picks; int npicks, cappicks;      /* the picking printed on the sheet, in time order */
     Note *acc; int nacc, capacc;                /* accompaniment (e.g. the piano under a song):
                                                    harmony evidence and optional playback, never the melody */
     int *mstart; int nmeasures, capm;           /* tick where each measure starts */
@@ -126,6 +136,7 @@ void score_init(Score *s);
 void score_free(Score *s);
 Note *score_add_note(Score *s);
 ChordSym *score_add_chord(Score *s);
+PickMark *score_add_pick(Score *s);
 Note *score_add_acc(Score *s);
 void score_add_mark(Score *s, int kind, int tick, int tick_end, int n);
 /* the order of playing: segments of written time (start, length), in performance order */
