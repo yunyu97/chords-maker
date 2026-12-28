@@ -39,19 +39,19 @@ jobs:
           cat build/test-out/results.md >> "$GITHUB_STEP_SUMMARY"
       - name: Self-test (window screenshot)
         run: |
-          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -s "-screen 0 1600x1000x24" \
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1600x1000x24" \
             build/chords-maker --screenshot build/screenshot.png --level easy examples/happy-birthday-staff-chords.png
           test -s build/screenshot.png
           # a Chinese file name shows in the window
           cp examples/twinkle-jianpu.png "build/一生有你.png"
-          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -s "-screen 0 1600x1000x24" \
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1600x1000x24" \
             build/chords-maker --screenshot build/screenshot-cjk.png "build/一生有你.png" 2>&1 | tee build/cjk.txt
           test -s build/screenshot-cjk.png
           ! grep "no font for" build/cjk.txt
           # the picking printed on a TAB, and the fingerstyle pattern
-          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -s "-screen 0 1600x1000x24" \
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1600x1000x24" \
             build/chords-maker --screenshot build/screenshot-picking.png tests/pages/picking-sheet.png
-          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -s "-screen 0 1600x1000x24" \
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1600x1000x24" \
             build/chords-maker --screenshot build/screenshot-fingers.png --strum fingers examples/twinkle-jianpu.png
           test -s build/screenshot-picking.png && test -s build/screenshot-fingers.png
       - name: Package
