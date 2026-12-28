@@ -38,7 +38,7 @@ SC_DEBUG=1 "$CLI" --level easy --with-chords --strum folk --wav "$OUT/s.wav" tes
 "$CLI" --level easy --strum fingers tests/songs/twinkle.abc > "$OUT/i.txt"; grep -q "B|--------x---------------x-------|" "$OUT/i.txt" || fail "fingerstyle pattern"
 SC_DEBUG=1 "$CLI" --level easy --with-chords --strum fingers --wav "$OUT/i.wav" tests/songs/twinkle.abc 2>&1 >/dev/null | grep -q "96 plucks" || fail "fingerstyle not played"
 "$CLI" --level normal --strum sheet tests/pages/picking-sheet.png > "$OUT/j.txt"; sed -n '/fingerstyle/,$p' "$OUT/j.txt" | tail -n +2 | tr -d '\r' > "$OUT/k.txt"
-diff "$OUT/k.txt" tests/pages/picking-sheet.txt || fail "picking read from the TAB"
+tr -d '\r' < tests/pages/picking-sheet.txt | diff "$OUT/k.txt" - || fail "picking read from the TAB"
 # difficulty rules: easy uses open shapes only
 "$CLI" --level easy --diagrams examples/four-chords-chord-sheet.png | grep -q "(barre)" && fail "easy level used a barre chord"
 # Chinese file names: reading, and writing every format
