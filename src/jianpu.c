@@ -493,7 +493,7 @@ int jianpu_read_page(const Bin *b, int page, JianpuDoc *doc, Score *s) {
                 /* each dot close under the one before: a dot further down belongs to the lyrics */
                 for (int a = 1; a < nlow; a++) { double v = low[a]; int j = a; while (j > 0 && low[j - 1] > v) { low[j] = low[j - 1]; j--; } low[j] = v; }
                 double prev = lowest; int cnt = 0;
-                for (int a = 0; a < nlow; a++) { if (low[a] - prev > (a ? 0.4 : 0.55) * hd || (a && traced_dot)) break; prev = low[a]; cnt++; }
+                for (int a = 0; a < nlow; a++) { if (low[a] - prev > (a ? 0.4 : 0.6) * hd || (a && traced_dot)) break; prev = low[a]; cnt++; }
                 if (!cnt && traced_dot) cnt = 1;
                 octave -= cnt;
             }
