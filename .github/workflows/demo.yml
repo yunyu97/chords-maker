@@ -2,7 +2,8 @@ name: demo
 
 # Records the one-minute demo video (with sound) from the scripted tour in demo/demo.txt:
 # the window app plays the tour on a virtual 30 fps clock under Xvfb, writing raw frames to a
-# pipe that ffmpeg encodes, and the matching sound to a WAV file.
+# pipe that ffmpeg encodes, and the matching sound to a WAV file. demo/narrate.py speaks the
+# voice-over with Kokoro (open-source speech, Apache-2.0); the music is turned down under it.
 on:
   workflow_dispatch:
   push:
@@ -25,6 +26,14 @@ jobs:
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j
+      - name: Voice-over
+        run: |
+          python3 -m venv venv
+          venv/bin/pip -q install kokoro-onnx==0.7.0 soundfile
+          U=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
+          curl -fsSL -o kokoro.onnx $U/kokoro-v1.0.onnx
+          curl -fsSL -o voices.bin $U/voices-v1.0.bin
+          venv/bin/python demo/narrate.py demo/demo.txt kokoro.onnx voices.bin voice.wav
       - name: Record the tour
         run: |
           mkdir -p out
@@ -33,16 +42,25 @@ jobs:
                  -c:v libx264 -preset slow -crf 21 -pix_fmt yuv420p out/video.mp4 &
           LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -s "-screen 0 1600x1000x24" build/chords-maker --record demo/demo.txt out
           wait
-          ffmpeg -loglevel error -y -i out/video.mp4 -i out/audio.wav -c:v copy -c:a aac -b:a 160k \
-                 -shortest -movflags +faststart chords-maker-demo.mp4
+          ffmpeg -loglevel error -y -i out/video.mp4 -i out/audio.wav -i voice.wav -filter_complex \
+                 "[2:a]aresample=44100,pan=stereo|c0=c0|c1=c0,loudnorm=I=-16:TP=-2,aresample=44100,apad,asplit[v][key];[1:a]aresample=44100,aformat=channel_layouts=stereo[m];[m][key]sidechaincompress=threshold=0.02:ratio=8:attack=60:release=700[duck];[duck][v]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]" \
+                 -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 160k -shortest -movflags +faststart chords-maker-demo.mp4
           ffprobe -v error -show_entries format=duration,size -of default=nw=1 chords-maker-demo.mp4
-          ffmpeg -loglevel error -y -ss 18 -i chords-maker-demo.mp4 -frames:v 1 chords-maker-demo-poster.png
+          ffmpeg -loglevel error -y -ss 24 -i chords-maker-demo.mp4 -frames:v 1 chords-maker-demo-poster.png
           # one still every 6 s, for checking the tour at a glance
-          ffmpeg -loglevel error -y -ss 1.5 -i chords-maker-demo.mp4 -vf "fps=1/3,scale=400:-1,tile=4x5" -frames:v 1 demo-contact-sheet.png
+          ffmpeg -loglevel error -y -ss 1.5 -i chords-maker-demo.mp4 -vf "fps=1/3,scale=400:-1,tile=4x6" -frames:v 1 demo-contact-sheet.png
+      - name: Can the voice be understood over the music? (speech recognition of the finished video)
+        run: |
+          venv/bin/pip -q install faster-whisper
+          venv/bin/python -c "
+          from faster_whisper import WhisperModel
+          for s in WhisperModel('small.en', compute_type='int8').transcribe('chords-maker-demo.mp4')[0]: print(f'{s.start:5.1f} {s.text}')"
+          ffmpeg -hide_banner -i chords-maker-demo.mp4 -af ebur128=peak=true -f null - 2>&1 | tail -14
       - uses: actions/upload-artifact@v4
         with:
           name: demo
           path: |
             chords-maker-demo.mp4
+            voice.wav
             chords-maker-demo-poster.png
             demo-contact-sheet.png

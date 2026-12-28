@@ -2,40 +2,55 @@
 # Actions: card Title|line|*bullet (nocard), caption TEXT, openclick FILE, click BUTTON, move AREA,
 # saveclick SECONDS, hl AREA SECONDS, point N (the n-th chord name on the page), nopoint,
 # play, stop, level L, strum S, end. Areas: page, info, levelinfo, strum, chart, diagrams.
+# "say TEXT" is the voice-over: the app skips it, demo/narrate.py speaks it at that time.
 0.0   card    Chords Maker|Sheet music in, guitar chords out|Free for Windows, macOS and Linux
-3.2   nocard
-3.3   caption 1. Open a photo, a scan or a PDF of a song
-3.6   openclick examples/amazing-grace-scan.jpg
-5.6   caption It reads the melody and writes guitar chords on the page
-5.8   hl      page 2.6
-8.6   caption 2. Press Play: the melody on piano, the chords on guitar
-8.8   click   Play
-13.4  caption 3. Easy: open chords only, with a capo when it helps
-13.5  hl      levelinfo 2.8
-16.6  caption Normal allows barre chords; Difficult picks the best match
-16.8  click   Normal
-20.6  click   Stop
-21.2  caption 4. Point at a chord to see how to play it
-21.4  point   2
-24.8  nopoint
-24.9  caption 5. See the strumming, and pick a pattern
-25.0  hl      strum 4.6
-25.6  click   Beats
-26.6  click   Play
-30.0  click   Stop
-30.4  caption 6. Save the page with its chords and a chord chart
-30.6  saveclick 4.2
-35.4  caption 7. Chords printed for a capo? It works out the fret by itself
-35.6  openclick tests/pages/capo-sheet.png
-37.6  hl      levelinfo 3.2
-38.0  click   Play
-41.4  caption You play G shapes; with capo 2 they sound in A, like the melody
-44.8  caption Reads numbered notation (jianpu) too, with its repeats
-45.0  openclick demo/ode-jianpu.png
-46.8  click   Play
-49.8  caption ...and guitar TAB with staff notation
-50.0  openclick examples/greensleeves-staff-tab.png
-51.8  click   Play
-54.8  click   Stop
-55.0  card    Chords Maker|*Photos, scans, PDFs: staff, TAB, jianpu, chord sheets|*Easy, Normal and Difficult chords|*Finds the capo a song sheet needs, or suggests one|*Plays repeats, endings, D.C. and D.S. in order|*Save as MIDI, MusicXML, WAV, or the page with chords|Free and open source: github.com/yunyu97/chords-maker
-61.0  end
+0.4   say     Meet Chords Maker. Sheet music in, guitar chords out.
+4.5   nocard
+4.6   caption 1. Open a photo, a scan or a PDF of a song
+4.7   say     Open a photo, a scan, or a PDF of a song.
+4.9   openclick examples/amazing-grace-scan.jpg
+8.2   caption It reads the melody and writes guitar chords on the page
+8.3   say     It reads the melody, and writes guitar chords right on the page.
+8.4   hl      page 3.4
+12.4  caption 2. Press Play: the melody on piano, the chords on guitar
+12.5  say     Press play. The piano takes the melody, and the guitar plays the chords.
+12.6  click   Play
+19.4  caption 3. Easy: open chords only, with a capo when it helps
+19.5  say     Easy keeps to open chords.
+19.6  hl      levelinfo 2.4
+22.2  caption Normal allows barre chords; Difficult picks the best match
+22.3  say     Normal allows barre chords, and Difficult finds the best match.
+22.4  click   Normal
+27.6  click   Stop
+28.0  caption 4. Point at a chord to see how to play it
+28.1  say     Point at a chord, to see how to play it.
+28.2  point   2
+31.6  nopoint
+31.7  caption 5. See the strumming, and pick a pattern
+31.8  say     Watch the strumming, and pick a pattern you like.
+31.9  hl      strum 4.6
+32.6  click   Beats
+33.6  click   Play
+38.0  click   Stop
+38.4  caption 6. Save the page with its chords and a chord chart
+38.5  say     Save the page, with its chords and a chord chart.
+38.6  saveclick 3.8
+43.0  caption 7. Chords printed for a capo? It works out the fret by itself
+43.1  say     Is the sheet written for a capo? It works out the fret by itself.
+43.2  openclick tests/pages/capo-sheet.png
+45.4  hl      levelinfo 3.4
+48.0  click   Play
+48.4  caption You play G shapes; with capo 2 they sound in A, like the melody
+48.6  say     You play G shapes. With the capo on the second fret, they sound in A, just like the melody.
+56.0  caption Reads numbered notation (jianpu) too, with its repeats
+56.1  say     It reads numbered notation too, and follows the repeats.
+56.2  openclick demo/ode-jianpu.png
+58.0  click   Play
+61.6  caption ...and guitar TAB with staff notation
+61.7  say     And guitar tab, together with staff notation.
+61.8  openclick examples/greensleeves-staff-tab.png
+63.6  click   Play
+67.0  click   Stop
+67.2  card    Chords Maker|*Photos, scans, PDFs: staff, TAB, jianpu, chord sheets|*Easy, Normal and Difficult chords|*Finds the capo a song sheet needs, or suggests one|*Plays repeats, endings, D.C. and D.S. in order|*Save as MIDI, MusicXML, WAV, or the page with chords|Free and open source: github.com/yunyu97/chords-maker
+67.5  say     Chords Maker. Free, and open source. Now, go and play something.
+74.0  end
