@@ -20,7 +20,7 @@ It reads four kinds of notation:
 * **songs with piano** (a voice staff above a piano part): the melody comes from the singing staff only. The piano staves are kept as a separate accompaniment part that steers the chord choice and can be played along with the melody, but never on its own,
 * **chord names**, printed above a staff, above 简谱, or on a chord sheet with lyrics,
 * **guitar TAB**, alone or under a staff,
-* **简谱 (jianpu, numbered notation)**: `1=G` keys, octave dots, underlines, dashes, dotted notes, sharps and flats.
+* **简谱 (jianpu, numbered notation)**: `1=G` keys, octave dots, underlines, dashes, dotted notes, sharps and flats. Scores of several pages are read as one piece.
 
 When the score already prints chord names, they are read and become the starting point for each difficulty level. Easy and normal simplify them; difficult keeps them.
 
