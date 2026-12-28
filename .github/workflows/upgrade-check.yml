@@ -34,7 +34,7 @@ jobs:
             $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen(0, 0, 0, 0, $bmp.Size)
             $ms = New-Object IO.MemoryStream; $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
             $h = [BitConverter]::ToString([Security.Cryptography.MD5]::Create().ComputeHash($ms.ToArray()))
-            if ($h -ne $last) { [IO.File]::WriteAllBytes("$PWD\shots\{0:000}-{1:00.0}s.png" -f $n, $s, $ms.ToArray()); $n++; $last = $h }
+            if ($h -ne $last) { [IO.File]::WriteAllBytes(("{2}\shots\{0:000}-{1:00.0}s.png" -f $n, $s, "$PWD"), $ms.ToArray()); $n++; $last = $h }
             $g.Dispose(); $bmp.Dispose(); Start-Sleep -Milliseconds 200
           }
           Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall | Where-Object { $_.PSChildName -like "*6C1E4B0A*" } | ForEach-Object { Get-ItemProperty $_.PSPath } | Select-Object DisplayName, DisplayVersion, InstallLocation | Format-List
