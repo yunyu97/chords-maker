@@ -1,6 +1,7 @@
 /* loader.c - open any supported file. */
 #include "omr.h"
 #include "formats.h"
+#include "theory.h"
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
@@ -54,6 +55,7 @@ int load_score_file(const char *path, int notation, Score *s, char *err, int err
         snprintf(s->title, sizeof s->title, "%s", b);
         char *dot = strrchr(s->title, '.'); if (dot) *dot = 0;
     }
+    if (ok) theory_sheet_capo(s);
     /* numbered notation: when bars do not add up, the page is read again in other ways (enlarged,
        darker, lighter) and those bars taken from a reading that gets them right. Staves have had
        their bars read again one by one already (barfix.c). */

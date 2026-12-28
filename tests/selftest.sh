@@ -18,6 +18,9 @@ grep -q "Notes:     25 notes" "$OUT/b.txt" || fail "PDF: expected 25 notes"
 "$CLI" examples/twinkle-jianpu.png > "$OUT/d.txt"; grep -q "jianpu" "$OUT/d.txt" || fail "jianpu not detected"; grep -q "42 notes" "$OUT/d.txt" || fail "jianpu notes"
 # two pages of numbered notation are played one after the other, not on top of each other
 "$CLI" tests/pages/twinkle-twice-jianpu.pdf --notes > "$OUT/g.txt"; grep -q "84 notes" "$OUT/g.txt" || fail "jianpu on two pages: notes"; grep -q "^  m24 " "$OUT/g.txt" || fail "jianpu on two pages: measures"
+# a song sheet: chord names and diagrams for a capo over a TAB, numbered notation below
+"$CLI" tests/pages/capo-sheet.png > "$OUT/h.txt"; grep -q "42 notes, 0 rests, 24 printed chord symbols" "$OUT/h.txt" || fail "song sheet: notes and chord names"
+[ "$(grep -c "Capo on fret 2" "$OUT/h.txt")" = 3 ] || fail "song sheet: capo at every level"
 "$CLI" examples/four-chords-chord-sheet.png > "$OUT/e.txt"; grep -q "14 printed chord symbols" "$OUT/e.txt" || fail "chord sheet"
 "$CLI" examples/amazing-grace-scan.jpg > "$OUT/f.txt"; grep -q "F major" "$OUT/f.txt" || fail "scan: key"
 # exports and audio rendering (piano + guitar chords)

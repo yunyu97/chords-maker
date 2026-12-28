@@ -104,7 +104,8 @@ typedef struct {
     int pickup;            /* ticks of an anacrusis before measure 1, 0 if none */
 
     Note *notes; int nnotes, capnotes;
-    ChordSym *chords; int nchords, capchords;   /* chord symbols printed in the source */
+    ChordSym *chords; int nchords, capchords;   /* chord symbols printed in the source (as they sound) */
+    int sheet_capo;                             /* the printed names are shapes for a capo on this fret; 0 none */
     Note *acc; int nacc, capacc;                /* accompaniment (e.g. the piano under a song):
                                                    harmony evidence and optional playback, never the melody */
     int *mstart; int nmeasures, capm;           /* tick where each measure starts */

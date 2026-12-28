@@ -381,7 +381,7 @@ static void draw_side(Rectangle area) {
     text(line, x, y, 18, INK); y += 24;
     const Suggestion *g = &app.sg[app.level];
     reg("levelinfo", (Rectangle){x - 6, y - 4, area.width - 16, 26});
-    if (g->capo) { snprintf(line, sizeof line, "Capo on fret %d (shapes shown; sounding chord in brackets)", g->capo); text(line, x, y, 17, ACCENT); }
+    if (g->capo) { snprintf(line, sizeof line, g->capo == app.s.sheet_capo ? "Capo on fret %d, as this sheet's chords need (shapes shown)" : "Capo on fret %d (shapes shown; sounding chord in brackets)", g->capo); text(line, x, y, 17, ACCENT); }
     else text(app.level == LEVEL_EASY ? "Open chords only" : app.level == LEVEL_NORMAL ? "Barre chords allowed" : "Best-matching chords", x, y, 17, ACCENT);
     y += 26;
     {

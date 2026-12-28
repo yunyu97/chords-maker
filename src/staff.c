@@ -127,6 +127,13 @@ int find_staves(const Bin *b, Staff *st, int max) {
                 }
                 longest[k] = best;
             }
+            /* the bottom edges of a row of chord diagrams, one space above a TAB: seven lines, the first
+               one in short pieces */
+            if (cn == 7 && longest[0] < 8 * s->d && longest[1] >= 8 * s->d && longest[2] >= 8 * s->d) {
+                for (int k = 0; k < nlines; k++) used[chain[k]] = 0;
+                ns--;
+                continue;
+            }
             for (int a = 0; a < nlines; a++) for (int c = a + 1; c < nlines; c++) if (longest[c] < longest[a]) { int t = longest[a]; longest[a] = longest[c]; longest[c] = t; }
             if (longest[nlines / 2] < 12 * s->d) {
                 if (getenv("SC_DEBUG")) fprintf(stderr, "not a staff at y=%.0f: lines only %d px long (d=%.1f), chord diagrams?\n", s->y[0], longest[nlines / 2], s->d);

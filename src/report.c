@@ -37,6 +37,7 @@ void report_print(FILE *f, const Score *s, const Suggestion sg[NLEVELS], const G
     int nn = 0; for (int i = 0; i < s->nnotes; i++) if (s->notes[i].npitch) nn++;
     fprintf(f, "Notes:     %d notes, %d rests, %d printed chord symbols\n", nn, s->nnotes - nn, s->nchords);
     if (s->bars_bad) fprintf(f, "Checked:   %d measure%s did not add up; %d corrected by reading %s again\n", s->bars_bad, s->bars_bad == 1 ? "" : "s", s->bars_fixed, s->bars_bad == 1 ? "it" : "them");
+    if (s->sheet_capo) fprintf(f, "Capo:      the printed chords are shapes for a capo on fret %d\n", s->sheet_capo);
     if (s->nacc) fprintf(f, "Piano:     %d accompaniment chords/notes (used as harmony, not as the melody)\n", s->nacc);
     {
         /* the order of playing, as measure numbers, when it is not simply 1..n */

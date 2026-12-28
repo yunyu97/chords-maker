@@ -218,6 +218,7 @@ static const int ROOTS[] = {'A','B','C','D','E','F','G'};
 static const int ACCS[] = {'#','b',0x266F,0x266D};
 
 /* decode a word of n glyphs as a chord; returns average cost or 1e9 */
+static int g_only_diag;
 static float decode_chord(Glyph *g, int n, char *text, int textlen) {
     float best = 1e9f;
     char bt[64] = "";
@@ -225,9 +226,9 @@ static float decode_chord(Glyph *g, int n, char *text, int textlen) {
     for (int si = 0; SUFFIXES[si]; si++) {
         int scp[12]; int sl = utf8_cps(SUFFIXES[si], scp, 12);
         for (int acc = 0; acc <= 1; acc++)
-            for (int bass = 0; bass <= 3; bass++) {
-                if (bass == 1) continue;   /* bass is "/X" or "/Xb" */
-                int len = 1 + acc + sl + bass;
+            for (int bass = 0; bass <= 4; bass++) {
+                if (bass == 1) continue;   /* bass is "/X" or "/Xb"; 4: the accidental first, as in "/#F" */
+                int len = 1 + acc + sl + (bass == 4 ? 3 : bass);
                 if (len != n) continue;
                 float cost = 0, worst = 0, d;
                 int k = 0;
@@ -237,11 +238,15 @@ static float decode_chord(Glyph *g, int n, char *text, int textlen) {
                 for (int i = 0; i < sl; i++) { d = dist_of(&g[k++], scp[i]); cost += d; if (d > worst) worst = d; cp_to_utf8(scp[i], &o); }
                 if (bass) {
                     d = dist_of(&g[k++], '/'); cost += d; if (d > worst) worst = d; *o++ = '/';
+                    int first = 0;
+                    if (bass == 4) { first = best_of(&g[k++], ACCS, 4, &d); cost += d; if (d > worst) worst = d; }
                     int br = best_of(&g[k++], ROOTS, 7, &d); cost += d; if (d > worst) worst = d; cp_to_utf8(br, &o);
+                    if (bass == 4) *o++ = (first == 0x266F || first == '#') ? '#' : 'b';
                     if (bass == 3) { int a = best_of(&g[k++], ACCS, 4, &d); cost += d; if (d > worst) worst = d; *o++ = (a == 0x266F || a == '#') ? '#' : 'b'; }
                 }
                 *o = 0;
                 float avg = cost / n;
+                if (g_only_diag && sl && scp[0] >= 0x80) avg += 6;   /* a small blurred "m" looks like these signs */
                 if (worst > 60) avg += 30;
                 if (avg < best) { best = avg; snprintf(bt, sizeof bt, "%s", buf); }
             }
@@ -320,6 +325,7 @@ static int words_to_chords_line(const Bin *b, const int *labels, Glyph *g, int n
    a name right above one is almost surely a chord, so it may match less strictly */
 typedef struct { int x0, y0, x1, y1; } DiagRect;
 static DiagRect g_diag[64]; static int g_ndiag;
+static int g_only_diag;   /* where names have diagrams, take nothing else for a name (lyrics, titles) */
 
 static int above_diagram(int x0, int x1, int ybot, int h) {
     for (int k = 0; k < g_ndiag; k++)
@@ -399,6 +405,23 @@ static int words_to_chords(const Bin *b, const int *labels, Glyph *g, int n, Ocr
     return nw;
 }
 
+/* "D/#F" with the sharp printed against the slash reads as "D/F": in the upper half, such a slash has
+   rows with much more ink than the bare stroke of its lower end */
+static void slash_sharp(const Bin *b, const int *labels, const Glyph *g, int n, char *text, int textlen) {
+    char *sl = strchr(text, '/');
+    if (!sl || !sl[1] || sl[2]) return;
+    const Glyph *q = &g[n - 2];
+    int w = q->x1 - q->x0 + 1, h = q->y1 - q->y0 + 1, most = 0, low = 0, nlow = 0;
+    if (w < 0.55 * h) return;
+    for (int y = q->y0; y <= q->y1; y++) {
+        int ink = 0;
+        for (int x = q->x0; x <= q->x1; x++) if (bin_get(b, x, y) && labels[(size_t)y * b->w + x] == q->ids[0]) ink++;
+        if (y < q->y0 + 0.6 * h) { if (ink > most) most = ink; }
+        else if (y > q->y0 + 0.7 * h) { low += ink; nlow++; }
+    }
+    if (nlow && most * nlow >= 2.2 * low) { size_t l = strlen(text); if (l + 2 < (size_t)textlen) strcpy(text + l, "#"); }
+}
+
 /* split a sorted glyph list into words (by horizontal gaps) and decode the words that read as chords */
 static int words_to_chords_line(const Bin *b, const int *labels, Glyph *g, int n, OcrWord *out, int max, float maxcost) {
     int nw = 0;
@@ -422,7 +445,8 @@ static int words_to_chords_line(const Bin *b, const int *labels, Glyph *g, int n
             int wx0 = g[i].x0, wx1 = g[j - 1].x1, wy1 = g[i].y1;
             for (int k = i; k < j; k++) if (g[k].y1 > wy1) wy1 = g[k].y1;
             int over_diag = above_diagram(wx0, wx1, wy1, hmax);
-            float mc = over_diag ? maxcost * 2.2f : maxcost;
+            if (g_only_diag && g_ndiag >= 2 && !over_diag) { i = j; continue; }
+            float mc = over_diag ? maxcost * (g_only_diag ? 1.5f : 2.2f) : maxcost;
             /* names over a diagram are matched less strictly, so their split readings are always
                compared too (a "C/" printed touching must not pass as some other chord) */
             if (over_diag || !(cost < mc && parse_decoded(text, &ch))) {
@@ -461,6 +485,7 @@ static int words_to_chords_line(const Bin *b, const int *labels, Glyph *g, int n
                     if (cost < mc && !over_diag) break;
                 }
             }
+            if (g_only_diag && cost < mc && len >= 3) slash_sharp(b, labels, &g[i], len, text, sizeof text);
             if (cost < mc && parse_decoded(text, &ch)) {
                 OcrWord *w = &out[nw++];
                 w->x0 = g[i].x0; w->x1 = g[j - 1].x1; w->y0 = g[i].y0; w->y1 = g[i].y1;
@@ -509,16 +534,31 @@ int ocr_chord_symbols(const Bin *nb, const Comp *c, int nc, const int *labels, c
             int n2 = 0; for (int x = q->x0; x <= q->x1; x++) n2 += BIN(nb, x, y) && labels[(size_t)y * nb->w + x] == q->id;
             if (n2 >= 0.8 * w) { hrows++; while (y + 1 <= q->y1) { int m2 = 0; for (int x = q->x0; x <= q->x1; x++) m2 += BIN(nb, x, y + 1) && labels[(size_t)(y + 1) * nb->w + x] == q->id; if (m2 < 0.8 * w) break; y++; } }
         }
-        if (vcols >= 4 && hrows >= 3) {
+        if (vcols >= (g_only_diag ? 6 : 4) && hrows >= 3) {
             g_diag[g_ndiag].x0 = q->x0; g_diag[g_ndiag].x1 = q->x1; g_diag[g_ndiag].y0 = q->y0; g_diag[g_ndiag].y1 = q->y1; g_ndiag++;
             if (getenv("SC_DEBUG") && atoi(getenv("SC_DEBUG")) > 1) fprintf(stderr, "  chord diagram at %d,%d %dx%d\n", q->x0, q->y0, w, h);
         }
     }
     Glyph *g = malloc(sizeof(Glyph) * 512);
-    int n = collect_glyphs(c, nc, st->x0 - (int)d, y0, st->x1 + (int)(2 * d), y1, 0, (int)(3.5 * d), g, 512, NULL);
+    char *skip = NULL;
+    if (g_only_diag && g_ndiag && (skip = calloc(nc + 1, 1)) != NULL) {
+        /* small print: the letters end where the open/muted marks begin, so the marks go by the size
+           of the grid itself (six strings), before any glyph is put together */
+        for (int k = 0; k < nc; k++) {
+            int in = 0;
+            for (int q = 0; q < g_ndiag; q++) {
+                const DiagRect *r = &g_diag[q];
+                double sp = (r->x1 - r->x0) / 5.0;
+                if (c[k].x1 < r->x0 - 2.5 * sp || c[k].x0 > r->x1 + 2.5 * sp || c[k].y1 > r->y1) continue;
+                if (c[k].y0 >= r->y0 - 3.4 * sp && c[k].y1 <= r->y0 + 0.3 * sp && c[k].y0 < r->y0 - 0.85 * sp) in = 1;
+            }
+            skip[k] = !in;
+        }
+    }
+    int n = collect_glyphs(c, nc, st->x0 - (int)d, y0, st->x1 + (int)(2 * d), y1, 0, (int)(3.5 * d), g, 512, skip);
     /* the marks of a diagram (the grid, open/muted-string circles and crosses above it) are not
        letters; a letter touching them is cut off above them */
-    {
+    if (!skip) {
         int m = 0;
         for (int i = 0; i < n; i++) {
             int drop = 0;
@@ -559,9 +599,16 @@ int ocr_chord_symbols(const Bin *nb, const Comp *c, int nc, const int *labels, c
     /* keep the lowest text line above the staff: chord names sit right above it, a title further up */
     if (getenv("SC_DEBUG") && atoi(getenv("SC_DEBUG")) > 2) for (int i = 0; i < n; i++) fprintf(stderr, "   chord glyph %d,%d %dx%d\n", g[i].x0, g[i].y0, g[i].x1 - g[i].x0 + 1, g[i].y1 - g[i].y0 + 1);
     int nw = words_to_chords(nb, labels, g, n, out, max, CHORD_MAXCOST);
-    free(g);
+    free(g); free(skip);
     g_ndiag = 0;
     return nw;
+}
+
+int ocr_chord_symbols_tab(const Bin *b, const Comp *c, int nc, const int *labels, const Staff *st, int y_limit, OcrWord *out, int max) {
+    g_only_diag = 1;
+    int n = ocr_chord_symbols(b, c, nc, labels, st, y_limit, out, max);
+    g_only_diag = 0;
+    return n;
 }
 
 int ocr_chords_in_rect(const Bin *b, const Comp *c, int nc, const int *labels, int x0, int y0, int x1, int y1, int maxh, OcrWord *out, int max) {

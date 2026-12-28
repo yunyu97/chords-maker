@@ -7,8 +7,9 @@
  * plus a diatonic prior and a Viterbi pass over the sequence of segments
  * (the HMM smoothing used in chord estimation, e.g. Mauch & Dixon 2010), so the
  * harmonic rhythm stays steady and common progressions (V-I, IV-V) are preferred.
- * The vocabulary depends on the difficulty level; the easy level also searches
- * capo positions so the whole song can be played with open chords.
+ * The vocabulary depends on the difficulty level. The easy level also searches capo positions
+ * so the whole song can be played with open chords, and the normal level takes a capo when that
+ * replaces many barre chords. When the sheet's own chords ask for a capo, that one is used.
  */
 #include "theory.h"
 #include <stdio.h>
@@ -259,7 +260,7 @@ static double emission(const Seg *g, const ScChord *c, int level, double *fit_ou
     double cx = (level == LEVEL_HARD) ? 0.5 : 1.0;
     if (level == LEVEL_EASY && (c->quality == Q_7 || c->quality == Q_M7 || c->quality == Q_MAJ7)) cx = 0.5;
     e -= Q->complexity * cx * beats;
-    if (g->printed.root >= 0) e += printed_similarity(c, &g->printed) * g->printed_w * 1.6;
+    if (g->printed.root >= 0) e += printed_similarity(c, &g->printed) * g->printed_w * (level == LEVEL_EASY ? 1.6 : 3.0);   /* the sheet knows best; easy may simplify */
     if (fit_out) *fit_out = g->total > 0 ? good / g->total : (g->printed.root >= 0 ? printed_similarity(c, &g->printed) / 2.0 : 0);
     return e;
 }
@@ -320,6 +321,46 @@ static double run_viterbi(const Score *s, Seg *sg, int nseg, const Cand *cand, i
     return total;
 }
 
+void theory_sheet_capo(Score *s) {
+    /* only where the key is printed as a number (1=A); on a staff, names agree with the notes */
+    if (s->src != SRC_JIANPU || s->sheet_capo || s->nchords < 4) return;
+    int tonic = fifths_to_major_tonic(s->key_fifths), save_t = g_tonic, save_m = g_minor;
+    double sc[8] = {0};
+    g_tonic = tonic; g_minor = 0;
+    for (int capo = 0; capo < 8; capo++) {
+        double fit = 0, wn = 0, key = 0;
+        int nk = 0;
+        for (int i = 0; i < s->nchords; i++) {
+            ScChord c = s->chords[i].chord;
+            if (c.root < 0) continue;
+            c.root = (c.root + capo) % 12; c.bass = -1;
+            int pcs[8], n = chord_pcs(&c, pcs), out = 0, in[12] = {0};
+            for (int k = 0; k < n; k++) { in[pcs[k]] = 1; if (!in_key(pcs[k])) out++; }
+            key += (out ? -0.5 * out : 1) + (c.root == tonic && !chord_is_minorish(c.quality) ? 0.5 : 0); nk++;
+            int a = s->chords[i].start, b = i + 1 < s->nchords ? s->chords[i + 1].start : s->end_tick;
+            for (int k = 0; k < s->nnotes; k++) {
+                const Note *q = &s->notes[k];
+                int x = q->start > a ? q->start : a, y = q->start + q->dur < b ? q->start + q->dur : b;
+                if (!q->npitch || y <= x) continue;
+                wn += y - x; if (in[q->pitch[0] % 12]) fit += y - x;
+            }
+        }
+        if (nk) sc[capo] = key / nk + (wn > 0 ? 1.5 * fit / wn : 0);
+        if (getenv("SC_DEBUG")) fprintf(stderr, "  printed chords with capo %d: key %.2f melody %.2f\n", capo, nk ? key / nk : 0, wn > 0 ? fit / wn : 0);
+    }
+    g_tonic = save_t; g_minor = save_m;
+    int best = 0;
+    for (int c = 1; c < 8; c++) if (sc[c] > sc[best]) best = c;
+    if (!best || sc[best] < sc[0] + 0.4) return;
+    s->sheet_capo = best;
+    for (int i = 0; i < s->nchords; i++) {
+        ScChord *c = &s->chords[i].chord;
+        if (c->root < 0) continue;
+        c->root = (c->root + best) % 12;
+        if (c->bass >= 0) c->bass = (c->bass + best) % 12;
+    }
+}
+
 void suggestion_free(Suggestion *sg) { free(sg->slots); memset(sg, 0, sizeof *sg); }
 
 int theory_suggest(const Score *s, const GuitarDB *db, int level, int grain, Suggestion *out) {
@@ -332,8 +373,10 @@ int theory_suggest(const Score *s, const GuitarDB *db, int level, int grain, Sug
     double *fits = malloc(sizeof(double) * nseg), *bestfits = malloc(sizeof(double) * nseg);
     Cand *cand = malloc(sizeof(Cand) * 12 * Q_COUNT), *bestcand = malloc(sizeof(Cand) * 12 * Q_COUNT);
     double best = -1e18; int bestcapo = 0, bestn = 0;
-    int maxcapo = (level == LEVEL_EASY) ? 7 : 0;
-    for (int capo = 0; capo <= maxcapo; capo++) {
+    int own = s->sheet_capo;   /* the capo the sheet itself asks for */
+    int maxcapo = level == LEVEL_EASY ? 7 : level == LEVEL_NORMAL ? 5 : 0;
+    if (own && level != LEVEL_EASY) maxcapo = own;
+    for (int capo = own && level != LEVEL_EASY ? own : 0; capo <= maxcapo; capo++) {
         int nc = 0;
         for (int r = 0; r < 12; r++)
             for (int q = 0; q < Q_COUNT; q++) {
@@ -344,7 +387,16 @@ int theory_suggest(const Score *s, const GuitarDB *db, int level, int grain, Sug
             }
         if (nc == 0) continue;
         double t = run_viterbi(s, sg, nseg, cand, nc, level, path, fits);
-        t -= capo * 0.06 * nseg;  /* a capo is a small inconvenience */
+        if (capo != own) t -= (capo ? capo : 2) * 0.06 * nseg;  /* a capo is a small inconvenience, and so is another one than the sheet's */
+        if (level == LEVEL_NORMAL && maxcapo > 0 && !own) {
+            /* barre chords are allowed here, but a capo that saves many of them is worth it */
+            for (int j = 0; j < nseg; j++) {
+                const ScChord *c = &cand[path[j]].c;
+                int sr = ((c->root - capo) % 12 + 12) % 12;
+                const Voicing *v = guitar_voicing(db, sr, c->quality, guitar_pick(db, sr, c->quality, level));
+                if (v && !v->open) t -= 0.4;
+            }
+        }
         if (t > best + 1e-9) {
             best = t; bestcapo = capo; bestn = nc;
             memcpy(bestpath, path, sizeof(int) * nseg);

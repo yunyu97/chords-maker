@@ -27,9 +27,12 @@ int ocr_chord_symbols(const Bin *nb, const Comp *c, int nc, const int *labels, c
 /* numbered notation page; returns 1 if the page was read as jianpu */
 /* The rows of all pages are collected first and laid out in time together at the end. */
 typedef struct JianpuDoc JianpuDoc;
+/* the same over a TAB staff that has numbered notation with lyrics around it */
+int ocr_chord_symbols_tab(const Bin *b, const Comp *c, int nc, const int *labels, const Staff *st, int y_limit, OcrWord *out, int max);
 JianpuDoc *jianpu_begin(void);
 void jianpu_free(JianpuDoc *doc);
 int  jianpu_read_page(const Bin *b, int page, JianpuDoc *doc, Score *s);   /* 1 when the page has music rows */
+int  jianpu_rows_under(const JianpuDoc *doc, const Staff *st, int ns);   /* TAB staves that have a row of numbers under them */
 int  jianpu_finish(JianpuDoc *doc, Score *s);                              /* fills in the score, frees doc; 1 when there is music */
 /* a page of chord names (optionally with lyrics); returns 1 if chords were found */
 int chordsheet_read_page(const Bin *b, int page, Score *s);

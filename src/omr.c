@@ -58,7 +58,7 @@ static void keep_page(Score *s, const PageImage *im) {
 
 /* time at horizontal position x on a melody staff, interpolated between its anchors
    (bar lines and note starts); -1 when the staff has none */
-static int x_to_tick(const Anchor *a, int n, int staff, double x) {
+int x_to_tick(const Anchor *a, int n, int staff, double x) {
     int lo = -1, hi = -1;   /* closest anchor at or left of x, and right of x */
     for (int i = 0; i < n; i++) {
         if (a[i].staff != staff) continue;
@@ -360,7 +360,7 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
     /* chord symbols found above staves, kept with their staff list index and x */
     typedef struct { int list; double x; ScChord c; char text[24]; SrcBox box; } Sym;
     Sym syms[512]; int nsym = 0;
-    int all_jianpu = 1;
+    int all_jianpu = 1, nochords = 0;
     JianpuDoc *jp = NULL; int jp_pages = 0;   /* numbered notation, collected over the pages */
 
     for (int p = 0; p < npages; p++) {
@@ -375,7 +375,22 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
         Bin b = bin_from_image(&im, 1, &ang);
         TMARK("binarise+deskew");
         Staff st[64];
-        int ns = (notation == NOTATION_JIANPU || notation == NOTATION_CHORDS) ? 0 : find_staves(&b, st, 64);
+        int ns = notation == NOTATION_JIANPU || (notation == NOTATION_CHORDS && nochords) ? 0 : find_staves(&b, st, 64);
+        if ((notation == NOTATION_AUTO || notation == NOTATION_CHORDS) && ns > 0 && !nl) {
+            /* guitar song sheets print the tune as numbers under each TAB staff, and chord names over
+               it: the numbers are the melody, and the names belong to them */
+            int five = 0, wide = 0;
+            for (int i = 0; i < ns; i++) { if (st[i].nlines == 5) five = 1; if (st[i].x1 - st[i].x0 > 0.5 * im.w) wide++; }
+            if (!five) {
+                JianpuDoc *t = jianpu_begin();
+                int rows = jianpu_read_page(&b, 0, t, s) ? jianpu_rows_under(t, st, ns) : 0;
+                jianpu_free(t);
+                if (getenv("SC_DEBUG")) fprintf(stderr, "%d of %d TAB staves have numbered notation under them\n", rows, ns);
+                if (rows * 3 >= ns * 2) { notation = NOTATION_JIANPU; ns = 0; }
+            }
+            /* a chord sheet has no staves; if they were asked for on a page of music, read the music and its chords */
+            if (notation == NOTATION_CHORDS && !wide) { ns = 0; nochords = 1; }
+        }
         if (ns > 0) {
             double dmin = 1e9;
             for (int i = 0; i < ns; i++) if (st[i].nlines == 5 && st[i].d < dmin) dmin = st[i].d;

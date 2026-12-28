@@ -11,8 +11,10 @@ every measure, with fingering diagrams:
 | Level | Chords it may use |
 |---|---|
 | **Easy** | open chords only, no barre chords. It finds a capo position when that makes the song playable with open shapes. |
-| **Normal** | common barre chords are allowed (F, B, Bm, ...), plus triads, sevenths and sus chords |
+| **Normal** | common barre chords are allowed (F, B, Bm, ...), plus triads, sevenths and sus chords. It takes a capo when that saves many barre chords |
 | **Difficult** | the best-matching chord for the music (sixths, add9, ninths, half-diminished, ...), whatever the fingering |
+
+When a song sheet prints chord shapes for a capo (say G shapes over a tune in A), the app finds that capo and uses it at every level, so the chords match the melody.
 
 It reads four kinds of notation:
 
@@ -30,7 +32,7 @@ When the score already prints chord names, they are read and become the starting
 
 Installers are on the [Releases](../../releases) page:
 
-* **Windows**: `ChordsMaker-windows-setup.exe` (installer) or `ChordsMaker-windows-portable.zip`. The installer finds an earlier Chords Maker (any version, in any folder, for you or for all users) and uninstalls it first, so only one copy stays.
+* **Windows**: `ChordsMaker-windows-setup.exe` (installer) or `ChordsMaker-windows-portable.zip`. The installer finds an earlier Chords Maker (any version, in any folder, for you or for all users) and uninstalls it first, showing the progress, so only one copy stays.
 * **Linux**: `ChordsMaker-linux-x86_64.tar.gz` (run `ChordsMaker/chords-maker`)
 * **macOS**: `ChordsMaker-macos.zip`. The app is not notarised: on first launch, open
   *System Settings > Privacy & Security* and click *Open Anyway*.
