@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #ifdef _WIN32
 #include <windows.h>
+#include <shellapi.h>
 #endif
 
 FILE *sc_fopen(const char *path, const char *mode) {
@@ -11,6 +12,35 @@ FILE *sc_fopen(const char *path, const char *mode) {
         return _wfopen(wp, wm);
 #endif
     return fopen(path, mode);
+}
+
+#ifdef _WIN32
+static UINT old_cp;
+static void restore_cp(void) { SetConsoleOutputCP(old_cp); }
+#endif
+
+void sc_utf8_args(int *argc, char ***argv) {
+#ifdef _WIN32
+    int n = 0;
+    wchar_t **w = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (w && n > 0) {
+        char **a = calloc((size_t)n + 1, sizeof *a);   /* kept for the life of the program */
+        int ok = a != NULL;
+        for (int i = 0; ok && i < n; i++) {
+            int len = WideCharToMultiByte(CP_UTF8, 0, w[i], -1, NULL, 0, NULL, NULL);
+            a[i] = malloc((size_t)(len > 0 ? len : 1));
+            if (!a[i]) { ok = 0; break; }
+            a[i][0] = 0;
+            if (len > 0) WideCharToMultiByte(CP_UTF8, 0, w[i], -1, a[i], len, NULL, NULL);
+        }
+        if (ok) { *argc = n; *argv = a; }
+    }
+    if (w) LocalFree(w);
+    old_cp = GetConsoleOutputCP();
+    if (old_cp && old_cp != CP_UTF8 && SetConsoleOutputCP(CP_UTF8)) atexit(restore_cp);
+#else
+    (void)argc; (void)argv;
+#endif
 }
 
 unsigned char *sc_read_file(const char *path, size_t *len) {

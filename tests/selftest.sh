@@ -33,4 +33,10 @@ size=$(wc -c < "$OUT/t.wav"); [ "$size" -gt 1000000 ] || fail "wav too small"
 SC_DEBUG=1 "$CLI" --level easy --with-chords --strum folk --wav "$OUT/s.wav" tests/songs/twinkle.abc 2>&1 >/dev/null | grep -q "36 down strokes, 36 up strokes" || fail "folk strum not played"
 # difficulty rules: easy uses open shapes only
 "$CLI" --level easy --diagrams examples/four-chords-chord-sheet.png | grep -q "(barre)" && fail "easy level used a barre chord"
+# Chinese file names: reading, and writing every format
+Z="$OUT/一生有你"; cp examples/twinkle-jianpu.png "$Z.png"
+"$CLI" "$Z.png" --midi "$Z.mid" --musicxml "$Z.musicxml" --abc "$Z.abc" --wav "$Z.wav" --sheet "$Z-chords.png" > "$OUT/z.txt" || fail "Chinese file name: not read"
+grep -q "42 notes" "$OUT/z.txt" || fail "Chinese file name: notes"; grep -q "一生有你" "$OUT/z.txt" || fail "Chinese file name: title"
+for f in .mid .musicxml .abc .wav -chords.png; do test -s "$Z$f" || fail "Chinese file name: $f not written"; done
+"$CLI" "$Z.abc" | grep -q "42 notes" || fail "Chinese file name: ABC"
 echo "selftest OK"

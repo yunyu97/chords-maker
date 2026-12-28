@@ -20,7 +20,7 @@ jobs:
       - name: Packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake p7zip-full xvfb \
+          sudo apt-get install -y --no-install-recommends build-essential cmake p7zip-full xvfb fonts-wqy-microhei \
             libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev libgl1-mesa-dri \
             lilypond fonts-freefont-ttf
       - name: Piano SoundFont (CC0)
@@ -42,6 +42,12 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -s "-screen 0 1600x1000x24" \
             build/chords-maker --screenshot build/screenshot.png --level easy examples/happy-birthday-staff-chords.png
           test -s build/screenshot.png
+          # a Chinese file name shows in the window
+          cp examples/twinkle-jianpu.png "build/一生有你.png"
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -s "-screen 0 1600x1000x24" \
+            build/chords-maker --screenshot build/screenshot-cjk.png "build/一生有你.png" 2>&1 | tee build/cjk.txt
+          test -s build/screenshot-cjk.png
+          ! grep "no font for" build/cjk.txt
       - name: Package
         run: |
           cmake --install build --prefix dist/ChordsMaker
@@ -54,6 +60,7 @@ jobs:
           path: |
             ChordsMaker-linux-x86_64.tar.gz
             build/screenshot.png
+            build/screenshot-cjk.png
             build/test-out/results.md
             build/test-out/results.tsv
             build/test-out/summary.txt

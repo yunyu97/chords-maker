@@ -15,6 +15,7 @@
 #include "omr.h"
 #include "report.h"
 #include "util.h"
+#include "uifont.h"
 #include "sheet.h"
 #include "strum.h"
 #include <stdio.h>
@@ -57,7 +58,6 @@ typedef struct {
     float scroll;
     char path[1024];
     char status[512];
-    Font font; int have_font;
     Texture2D logo; int have_logo;
     float sample[CHUNK * 2];
 } App;
@@ -102,11 +102,23 @@ static int g_mouse_fixed; static Vector2 g_mouse_at;
 static Vector2 mouse_pos(void) { return g_mouse_fixed ? g_mouse_at : GetMousePosition(); }
 
 static void text(const char *t, float x, float y, float size, Color c) {
-    if (app.have_font) DrawTextEx(app.font, t, (Vector2){x, y}, size, 0.5f, c);
-    else DrawText(t, (int)x, (int)y, (int)size, c);
+    uifont_draw(t, x, y, size, c);
 }
 static float text_w(const char *t, float size) {
-    return app.have_font ? MeasureTextEx(app.font, t, size, 0.5f).x : (float)MeasureText(t, (int)size);
+    return uifont_width(t, size);
+}
+
+/* cut a text that is too wide, at a whole character, and end it with "..." */
+static void fit_text(char *t, float size, float maxw) {
+    if (text_w(t, size) <= maxw) return;
+    size_t n = strlen(t);
+    char tmp[300];
+    while (n > 0) {
+        n--; while (n > 0 && ((unsigned char)t[n] & 0xC0) == 0x80) n--;
+        snprintf(tmp, sizeof tmp, "%.*s...", (int)n, t);
+        if (text_w(tmp, size) <= maxw) break;
+    }
+    if (n + 4 <= strlen(t) + 1) strcpy(t + n, "...");
 }
 
 static int button(const char *label, float x, float y, float w, float h, int active) {
@@ -355,6 +367,7 @@ static void draw_side(Rectangle area) {
     char line[256], k[32];
     key_name(&app.s, k);
     snprintf(line, sizeof line, "%s", app.s.title);
+    fit_text(line, 22, area.width - 28);
     text(line, x, y, 22, INK); y += 28;
     {
         /* repeats, endings and jumps make the song longer than the page */
@@ -499,6 +512,7 @@ static void save_dialog(const char *ext_unused, const char *desc_unused) {
 }
 
 int main(int argc, char **argv) {
+    sc_utf8_args(&argc, &argv);
     const char *shot = NULL, *file = NULL;
     int rescan_arg = 0, mouse_x = -1, mouse_y = -1;
     app.hover_slot = -1;
@@ -507,7 +521,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--screenshot") && i + 1 < argc) shot = argv[++i];
         else if (!strcmp(argv[i], "--rescan")) rescan_arg = 1;
         else if (!strcmp(argv[i], "--record") && i + 2 < argc) {
-            FILE *sf = fopen(argv[i + 1], "r");
+            FILE *sf = sc_fopen(argv[i + 1], "r");
             char line[700];
             while (sf && fgets(line, sizeof line, sf) && g_nsteps < 128) {
                 DemoStep *d = &g_steps[g_nsteps];
@@ -523,7 +537,7 @@ int main(int argc, char **argv) {
             if (sf) fclose(sf);
             snprintf(g_rec_dir, sizeof g_rec_dir, "%s", argv[i + 2]);
             char fp[700]; snprintf(fp, sizeof fp, "%s/frames.rgba", g_rec_dir);
-            g_rec = fopen(fp, "wb");
+            g_rec = sc_fopen(fp, "wb");
             if (!g_rec) { fprintf(stderr, "cannot write %s\n", fp); return 1; }
             i += 2;
         }
@@ -542,7 +556,10 @@ int main(int argc, char **argv) {
     if (g_rec) { g_mouse_fixed = 1; g_mouse_at = (Vector2){-100, -100}; }
     char path[1100];
     if (sc_find_data("logo.png", path, sizeof path)) {
-        Image ic = LoadImage(path);
+        size_t ln = 0; unsigned char *lb = sc_read_file(path, &ln);   /* (raylib cannot open every path) */
+        Image ic = {0};
+        if (lb) ic = LoadImageFromMemory(".png", lb, (int)ln);
+        free(lb);
         if (ic.data) {
             ImageFormat(&ic, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
             app.logo = LoadTextureFromImage(ic); app.have_logo = 1;
@@ -552,10 +569,7 @@ int main(int argc, char **argv) {
             UnloadImage(small); UnloadImage(ic);
         }
     }
-    if (sc_find_data("fonts/DejaVuSans.ttf", path, sizeof path)) {
-        app.font = LoadFontEx(path, 40, NULL, 0);
-        if (app.font.texture.id) { app.have_font = 1; SetTextureFilter(app.font.texture, TEXTURE_FILTER_BILINEAR); }
-    }
+    uifont_init();
     TM("logo + font");
     if (!guitar_load_default(&app.db, argv[0])) snprintf(app.status, sizeof app.status, "chord database not found (data/chords-db-guitar.json)");
     if (!shot && !g_rec) {
@@ -829,6 +843,7 @@ int main(int argc, char **argv) {
         if (shot && !loading && ++frames >= 3) {
             Image im = LoadImageFromScreen();
             ExportImage(im, shot);
+            if (uifont_missing(app.s.title)) fprintf(stderr, "no font for %d characters of the title\n", uifont_missing(app.s.title));
             UnloadImage(im);
             break;
         }

@@ -6,6 +6,7 @@
  * octave marks and lengths, rests, chords [CEG], ties, broken rhythm (> <),
  * triplets (3, chord symbols in quotes, bar lines. Repeats are not expanded.
  */
+#include "util.h"
 #include "formats.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -274,7 +275,7 @@ int abc_read_string(const char *text, Score *s) {
 }
 
 int abc_read_file(const char *path, Score *s) {
-    FILE *f = fopen(path, "rb");
+    FILE *f = sc_fopen(path, "rb");
     if (!f) return 0;
     fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
     char *buf = malloc(n + 1);
@@ -320,7 +321,7 @@ static void abc_pitch(FILE *f, int midi, int fifths) {
 }
 
 int abc_write(const Score *s, const char *path, const ScChord *chords, const int *chord_tick, int nchords) {
-    FILE *f = fopen(path, "w");
+    FILE *f = sc_fopen(path, "w");
     if (!f) return 0;
     int unit = TPQ / 2;
     fprintf(f, "X:1\nT:%s\nM:%d/%d\nL:1/8\nQ:1/4=%d\n", s->title[0] ? s->title : "Untitled", s->ts_num, s->ts_den, s->tempo);

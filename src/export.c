@@ -1,4 +1,5 @@
 /* export.c - Standard MIDI files, MusicXML, LilyPond and WAV writers. */
+#include "util.h"
 #include "formats.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,7 +49,7 @@ static void write_track(FILE *f, MEv *ev, int n, int program, int channel, int t
 
 int midi_write(const Score *s, const char *path, const int *chord_tick, const int *chord_len,
                const int (*vm)[6], int nchords) {
-    FILE *f = fopen(path, "wb");
+    FILE *f = sc_fopen(path, "wb");
     if (!f) return 0;
     fputs("MThd", f); put32(f, 6); fputc(0, f); fputc(1, f); fputc(0, f); fputc(1 + (nchords ? 1 : 0) + (s->nacc ? 1 : 0), f);
     fputc(TPQ >> 8, f); fputc(TPQ & 0xFF, f);
@@ -106,7 +107,7 @@ int midi_write(const Score *s, const char *path, const int *chord_tick, const in
 /* ---------------- WAV ---------------- */
 
 int wav_write(const char *path, const float *st, int frames, int rate) {
-    FILE *f = fopen(path, "wb");
+    FILE *f = sc_fopen(path, "wb");
     if (!f) return 0;
     unsigned data = frames * 4;
     #define W32(v) do { unsigned _v = (v); fputc(_v, f); fputc(_v >> 8, f); fputc(_v >> 16, f); fputc(_v >> 24, f); } while (0)
@@ -138,7 +139,7 @@ static void xml_type(int dur, const char **type, int *dots) {
 static char xml_volta_n[32];
 
 int musicxml_write(const Score *s, const char *path, const ScChord *chords, const int *chord_tick, int nchords) {
-    FILE *f = fopen(path, "w");
+    FILE *f = sc_fopen(path, "w");
     if (!f) return 0;
     int flats = key_prefers_flats(s);
     fprintf(f, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -347,7 +348,7 @@ static void ly_notes(FILE *f, const Score *s, int flats, int tab) {
 }
 
 int lilypond_write(const Score *s, const char *path, int style) {
-    FILE *f = fopen(path, "w");
+    FILE *f = sc_fopen(path, "w");
     if (!f) return 0;
     int flats = s->key_fifths < 0;
     int tonic = s->key_tonic >= 0 ? s->key_tonic : fifths_to_major_tonic(s->key_fifths);

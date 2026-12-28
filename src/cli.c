@@ -43,6 +43,7 @@ static void usage(void) {
 }
 
 int main(int argc, char **argv) {
+    sc_utf8_args(&argc, &argv);
     const char *in = NULL, *midi = NULL, *mxl = NULL, *abc = NULL, *wav = NULL, *sf2 = NULL, *json = NULL;
     int level = -1, grain = GRAIN_AUTO, diagrams = 0, shownotes = 0, play = 0, withchords = 0, withpiano = 0, transpose = 0, tempo = 0;
     int notation = NOTATION_AUTO, ignore_printed = 0, rescan = 0, strum_kind = STRUM_BEATS;

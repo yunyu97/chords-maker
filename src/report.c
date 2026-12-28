@@ -1,4 +1,5 @@
 /* report.c - human-readable and JSON output */
+#include "util.h"
 #include "report.h"
 #include "omr.h"
 #include <stdlib.h>
@@ -147,7 +148,7 @@ static void json_str(FILE *f, const char *s) {
 }
 
 int report_json(const char *path, const Score *s, const Suggestion sg[NLEVELS], const GuitarDB *db) {
-    FILE *f = fopen(path, "w");
+    FILE *f = sc_fopen(path, "w");
     if (!f) return 0;
     int fl = key_prefers_flats(s);
     fprintf(f, "{\n \"title\": "); json_str(f, s->title);

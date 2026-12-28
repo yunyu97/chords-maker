@@ -21,7 +21,7 @@ static int level_allows(int level, int q) {
 }
 
 static char *read_all(const char *path) {
-    FILE *f = fopen(path, "rb");
+    FILE *f = sc_fopen(path, "rb");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
     char *b = malloc(n + 1);

@@ -41,7 +41,18 @@ struct Player {
     unsigned rng;
 };
 
-static int file_exists(const char *p) { FILE *f = fopen(p, "rb"); if (f) { fclose(f); return 1; } return 0; }
+static int file_exists(const char *p) { FILE *f = sc_fopen(p, "rb"); if (f) { fclose(f); return 1; } return 0; }
+
+static int sf_read(void *f, void *p, unsigned int n) { return (int)fread(p, 1, n, (FILE *)f); }
+static int sf_skip(void *f, unsigned int n) { return !fseek((FILE *)f, (long)n, SEEK_CUR); }
+static tsf *load_sf2(const char *path) {   /* tsf_load_filename cannot open every path on Windows */
+    FILE *f = sc_fopen(path, "rb");
+    if (!f) return NULL;
+    struct tsf_stream st = {f, sf_read, sf_skip};
+    tsf *t = tsf_load(&st);
+    fclose(f);
+    return t;
+}
 
 Player *player_create(const char *sf2, const char *argv0, int rate) {
     Player *p = calloc(1, sizeof *p);
@@ -62,7 +73,7 @@ Player *player_create(const char *sf2, const char *argv0, int rate) {
     const char *sys[] = {"data/piano.sf2", "/usr/share/sounds/sf2/FluidR3_GM.sf2", "/usr/share/soundfonts/default.sf2",
                          "/usr/share/soundfonts/FluidR3_GM.sf2", "/usr/share/sounds/sf2/TimGM6mb.sf2", NULL};
     for (int i = 0; !path[0] && sys[i]; i++) if (file_exists(sys[i])) snprintf(path, sizeof path, "%s", sys[i]);
-    if (path[0]) p->sf = tsf_load_filename(path);
+    if (path[0]) p->sf = load_sf2(path);
     if (p->sf) {
         tsf_set_output(p->sf, TSF_STEREO_INTERLEAVED, rate, -3.0f);
         p->preset = tsf_get_presetindex(p->sf, 0, 0);
