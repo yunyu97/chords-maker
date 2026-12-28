@@ -604,7 +604,7 @@ int chordsheet_read_page(const Bin *b, int page, Score *s) {
     int order[512]; for (int l = 0; l < nl; l++) order[l] = l;
     for (int a = 1; a < nl; a++) { int v = order[a], k = a; while (k > 0 && ly[order[k - 1]] > ly[v]) { order[k] = order[k - 1]; k--; } order[k] = v; }
     int ml = score_measure_len(s);
-    int tick = 0, found = 0;
+    int tick = s->src == SRC_CHORDSHEET ? s->end_tick : 0, found = 0;   /* a later page goes on where the last one ended */
     OcrWord words[128];
     Glyph *lg = malloc(sizeof(Glyph) * (n + 1));
     for (int oi = 0; oi < nl; oi++) {

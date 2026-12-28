@@ -73,12 +73,57 @@ static int x_to_tick(const Anchor *a, int n, int staff, double x) {
     return t - t % (TPQ / 4);   /* to the nearest sixteenth below */
 }
 
+/* numbered notation: ending brackets whose number (or a bar line above) touches the line, so that
+   they are one shape with it. Looks for the line itself: long, starting at a short hook down, with a
+   digit hanging under it. */
+static void find_glued_endings(const Bin *b, const int *labels, double d, int ya, int yb, int xa, int xb,
+                               int list, PendMark *pm, int *npm, int maxpm) {
+    if (xa < 1) xa = 1;
+    if (xb > b->w - 1) xb = b->w - 1;
+    for (int y = ya > 1 ? ya : 1; y < yb && y < b->h; y++) {
+        for (int x = xa; x < xb && *npm < maxpm; x++) {
+            if (!bin_get(b, x, y) || bin_get(b, x - 1, y)) continue;
+            int xe = x; while (xe + 1 < b->w && bin_get(b, xe + 1, y)) xe++;
+            if (xe - x < 6 * d) { x = xe; continue; }
+            int known = 0;
+            for (int j = 0; j < *npm; j++) if (pm[j].list == list && pm[j].kind == RM_VOLTA && pm[j].x0 < xe && pm[j].x1 > x) known = 1;
+            int bot = y; while (bot + 1 < b->h && bin_get(b, (x + xe) / 2, bot + 1)) bot++;   /* the line's thickness */
+            int hook = bot; while (hook + 1 < b->h && (bin_get(b, x, hook + 1) || bin_get(b, x + 1, hook + 1))) hook++;
+            if (known || bot - y > 0.3 * d || hook - bot < 0.3 * d || hook - bot > 2.2 * d) { x = xe; continue; }
+            /* first glyph right of the hook, below the line */
+            int gx0 = -1, gx1 = -1, gy1 = -1, ylow = bot + (int)(2.2 * d), start = x + 2;
+            while (start < xe) { int n = 0; for (int yy = bot + 2; yy <= hook; yy++) n += bin_get(b, start, yy); if (!n) break; start++; }
+            for (int xx = start; xx <= x + 3.5 * d && xx < b->w; xx++) {
+                int low = -1; for (int yy = bot + 2; yy <= ylow && yy < b->h; yy++) if (bin_get(b, xx, yy)) low = yy;
+                if (low < 0) { if (gx0 >= 0) break; continue; }
+                if (gx0 < 0) gx0 = xx;
+                gx1 = xx; if (low > gy1) gy1 = low;
+            }
+            int gw = gx1 - gx0 + 1, gh = gy1 - bot;
+            if (gx0 >= 0 && gh >= 0.4 * d && gh <= 2 * d && gw <= 1.2 * gh) {
+                int ids[2] = {labels[(size_t)y * b->w + x], -1}, full = 0; float dist;
+                for (int yy = bot + 2; yy <= gy1 && ids[1] < 0; yy++) for (int xx = gx0; xx <= gx1; xx++) if (bin_get(b, xx, yy)) { ids[1] = labels[(size_t)yy * b->w + xx]; break; }
+                static const int ENDNUM[4] = {'1', '2', '3', '4'};
+                int v = ocr_best_class(b, labels, gx0, bot + 1, gx1, gy1, ids, 2, ENDNUM, 4, &dist) - '0';
+                for (int xx = gx0; xx <= gx1; xx++) { int n = 0; for (int yy = bot + 1; yy <= gy1; yy++) n += bin_get(b, xx, yy); if (n >= 0.85 * gh) full++; }
+                if (gw < 0.6 * gh && full) v = 1; else if (dist >= 45) v = 0;
+                if (getenv("SC_DEBUG")) fprintf(stderr, "  ending line %d..%d,%d hook %d digit %dx%d -> %d (%.1f) d %.1f\n", x, xe, y, hook - bot, gw, gh, v, dist, d);
+                if (v >= 1 && v <= 4) {
+                    PendMark *p = &pm[(*npm)++];
+                    p->list = list; p->kind = RM_VOLTA; p->n = 1 << (v - 1); p->x0 = x; p->x1 = xe; p->d = d;
+                }
+            }
+            x = xe;
+        }
+    }
+}
+
 /* road-map signs around a melody staff, found in the original image (PendMark: roadmarks.h) */
 
 void road_find_marks(const Bin *b, const Comp *c, int nc, const int *labels, const Staff *st, int ylim,
                             int list, PendMark *pm, int *npm, int maxpm, int signs) {
     double d = st->d, top = st->y[0], bot = st->y[st->nlines - 1];
-    int ya = (int)(top - 16 * d); if (ya < ylim) ya = ylim; if (ya < 0) ya = 0;   /* endings sit above chord names and their diagrams */
+    int ya = (int)(top - (signs ? 16 : 28) * d);   /* (over numbered notation a TAB staff may stand in between) */ if (ya < ylim) ya = ylim; if (ya < 0) ya = 0;   /* endings sit above chord names and their diagrams */
     int yb = (int)(top - 0.2 * d);
     int xa = st->x0 - (int)d, xb = st->x1 + (int)d;
     for (int k = 0; k < nc && *npm < maxpm; k++) {
@@ -181,6 +226,7 @@ void road_find_marks(const Bin *b, const Comp *c, int nc, const int *labels, con
             }
         }
     }
+    if (!signs) find_glued_endings(b, labels, d, (int)(ya - 0.55 * d) /* right under the row above */, yb, xa, xb, list, pm, npm, maxpm);
     /* words above and below the staff */
     RoadText rt[16];
     int below_end = (int)(bot + 5 * d); if (below_end > st->hi) below_end = (int)st->hi;
@@ -315,6 +361,7 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
     typedef struct { int list; double x; ScChord c; char text[24]; SrcBox box; } Sym;
     Sym syms[512]; int nsym = 0;
     int all_jianpu = 1;
+    JianpuDoc *jp = NULL; int jp_pages = 0;   /* numbered notation, collected over the pages */
 
     for (int p = 0; p < npages; p++) {
         sc_progress_page = p + 1;
@@ -368,8 +415,12 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
         if (ns == 0) {
             /* numbered notation or a chord sheet */
             int got = 0;
-            if (notation != NOTATION_CHORDS) got = jianpu_read_page(&b, page, s);
-            if (!got) { got = chordsheet_read_page(&b, page, s); }
+            if (notation != NOTATION_CHORDS) {
+                if (!jp) jp = jianpu_begin();
+                got = jianpu_read_page(&b, page, jp, s);
+                jp_pages += got;
+            }
+            if (!got && !jp_pages) { got = chordsheet_read_page(&b, page, s); }
             else all_jianpu = all_jianpu && 1;
             bin_free(&b); free(im.px);
             continue;
@@ -487,6 +538,14 @@ int omr_read_pages(const PageImage *pages, int npages, int notation, Score *s) {
         bin_free(&nb); bin_free(&b); free(im.px);
     }
     (void)all_jianpu;
+    if (jp) {
+        if (nl > 0) jp_pages = 0;   /* the document is staff notation or TAB */
+        if (jp_pages) {
+            /* a page of words before the music was tried as a chord sheet */
+            s->nchords = 0; s->nmeasures = 0; s->end_tick = 0;
+            jianpu_finish(jp, s);
+        } else jianpu_free(jp);
+    }
     if (nl > 0) {
         s->src = any_staff ? SRC_STAFF : SRC_TAB;
         if (any_tab && any_staff) s->src = SRC_TAB;

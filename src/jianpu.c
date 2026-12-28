@@ -23,7 +23,55 @@ int jianpu_base_pitch(int tonic_pc) { return 60 + tonic_pc - (tonic_pc > 7 ? 12 
 
 static int fifths_of_major(int pc) { for (int f = -6; f <= 6; f++) if (fifths_to_major_tonic(f) == pc) return f; return 0; }
 
-int jianpu_read_page(const Bin *b, int page, Score *s) {
+/* Underlines and an octave dot that touch each other or the lyrics are no shapes of their own:
+   follow the ink straight down from a digit. ys gets the heights of the underlines; returns
+   how many there are. */
+static int trace_underlines(const Bin *b, int x0, int x1, int cx, int y1, int hd, double *ys, int max) {
+    int n = 0, y = y1 + 1, last = y1, from = x0 + (x1 - x0) / 6, to = x1 - (x1 - x0) / 6;
+    double thick = 0.16 * hd > 3 ? 0.16 * hd : 3;
+    while (n < max && y <= last + (n ? 0.36 : 0.42) * hd && y < b->h) {
+        int l, r, full = 1;
+        for (int x = from; x <= to && full; x++) if (!bin_get(b, x, y)) full = 0;
+        if (!full || hrun_len(b, cx, y, &l, &r) < 0.6 * hd || r - l > 8 * hd) { y++; continue; }   /* (a very long line is an ending bracket) */
+        int top = y;
+        while (y < b->h) { int f2 = 1; for (int x = from; x <= to && f2; x++) if (!bin_get(b, x, y)) f2 = 0; if (!f2) break; y++; }
+        if (y - top > thick) break;   /* a black area, not a line */
+        ys[n++] = (top + y - 1) / 2.0; last = y - 1;
+    }
+    return n;
+}
+
+/* a round dot hanging right under height last: rows of a dot's width, centred under the digit,
+   before the ink ends or widens into the lyric below */
+static int trace_dot(const Bin *b, int cx, int last, int hd, double maxgap) {
+    int rows = 0, widest = 0, begun = 0;
+    for (int y = last + 1; y <= last + (0.45 + maxgap) * hd && y < b->h; y++) {
+        int l, r, near = -1;
+        for (int k = 0; k <= 0.08 * hd + 1 && near < 0; k++) { if (bin_get(b, cx + k, y)) near = cx + k; else if (bin_get(b, cx - k, y)) near = cx - k; }
+        if (near < 0) { if (begun || y > last + 1 + maxgap * hd) break; continue; }
+        int w = hrun_len(b, near, y, &l, &r);
+        if (w > 0.4 * hd) { if (begun || y > last + 4) break; continue; }   /* the lower edge of the underline; later on the lyric */
+        begun = 1;
+        if (w < 0.19 * hd || w > 0.33 * hd || fabs((l + r) / 2.0 - cx) > 0.08 * hd + 0.5) continue;   /* pinched where it meets the underline, or a thin stroke */
+        rows++; if (w > widest) widest = w;
+    }
+    return rows >= 0.12 * hd && widest >= 0.225 * hd;
+}
+
+/* what has been read so far, over all pages */
+typedef struct { int page; double y, hd; } JRow;
+typedef struct { int row; OcrWord w; } JChord;
+struct JianpuDoc {
+    EvList *rows; JRow *info; int nrows, cap;      /* one event list per row of music */
+    PendMark pm[1024]; int npm;                    /* repeat endings, D.C. and so on; list = row */
+    JChord *chords; int nchords, capchords;        /* chord names above the rows */
+    int have_key, tonic, ts_num, ts_den, tempo;    /* from the header, normally on the first page only */
+    int repeat_next;                               /* a "|:" at the end of a row belongs to the next one */
+};
+
+JianpuDoc *jianpu_begin(void) { return calloc(1, sizeof(JianpuDoc)); }
+
+int jianpu_read_page(const Bin *b, int page, JianpuDoc *doc, Score *s) {
     if (!ocr_init()) return 0;
     Comp *c; int *labels;
     int nc = bin_components(b, &c, &labels);
@@ -47,6 +95,44 @@ int jianpu_read_page(const Bin *b, int page, Score *s) {
     for (int i = 1; i < n; i++) { int v = hs[i], j = i; while (j > 0 && hs[j - 1] > v) { hs[j] = hs[j - 1]; j--; } hs[j] = v; }
     int hd = hs[n / 2];
     free(hs);
+    /* a plain "1" (a stem with a small flag) of some fonts matches the templates poorly: a narrow
+       shape of digit height with one straight stroke from top to bottom */
+    for (int k = 0; k < nc; k++) {
+        int w = c[k].x1 - c[k].x0 + 1, h = c[k].y1 - c[k].y0 + 1;
+        if (abs(h - hd) > hd * 0.12 || w > 0.85 * h || w * 6 < h) continue;
+        int taken = 0; for (int i = 0; i < n; i++) if (jd[i].k == k) taken = 1;
+        if (taken) continue;
+        if (w > 0.45 * h) {
+            /* likewise a "6" with a straight slanting stem: one loop, in the lower half */
+            int ids6[1] = {c[k].id}; float d6;
+            if (ocr_best_class(b, labels, c[k].x0, c[k].y0, c[k].x1, c[k].y1, ids6, 1, DIGITS, 8, &d6) == '6' && d6 <= 48) {
+                Comp *hl; int nh = bin_holes(b, c[k].x0, c[k].y0, c[k].x1, c[k].y1, &hl), loops = 0, lower = 0;
+                for (int z = 0; z < nh; z++) if (hl[z].area >= 0.03 * w * h) { loops++; if (hl[z].y0 > c[k].y0 + 0.35 * h) lower = 1; }
+                free(hl);
+                if (loops == 1 && lower) {
+                    jd = realloc(jd, sizeof(JD) * (n + 1));
+                    jd[n].k = k; jd[n].cx = (c[k].x0 + c[k].x1) / 2.0; jd[n].cy = (c[k].y0 + c[k].y1) / 2.0; jd[n].h = h; jd[n].x0 = c[k].x0; jd[n].x1 = c[k].x1;
+                    jd[n].digit = 6; jd[n].dist = d6; n++;
+                    continue;
+                }
+            }
+        }
+        if (w > 0.6 * h) continue;
+        int full = 0, low_ink = 0;
+        for (int x = c[k].x0; x <= c[k].x1; x++) {
+            int ink = 0, lo = 0;
+            for (int y = c[k].y0; y <= c[k].y1; y++) if (labels[(size_t)y * b->w + x] == c[k].id) { ink++; if (y > c[k].y0 + 0.5 * h && y < c[k].y1 - 0.15 * h) lo++; }
+            if (ink >= 0.85 * h) full++; else low_ink += lo;
+        }
+        if (!full || full > 0.3 * h || low_ink > 0.06 * h * w) continue;   /* only the stroke in the lower half */
+        int ids[1] = {c[k].id}; float d;
+        int cp = ocr_best_class(b, labels, c[k].x0, c[k].y0, c[k].x1, c[k].y1, ids, 1, DIGITS, 8, &d);
+        if (cp != '1' && cp != '7') continue;
+        if (getenv("SC_DEBUG")) fprintf(stderr, "jianpu: plain 1 at %d,%d (%c %.1f)\n", c[k].x0, c[k].y0, cp, d);
+        jd = realloc(jd, sizeof(JD) * (n + 1));
+        jd[n].k = k; jd[n].cx = (c[k].x0 + c[k].x1) / 2.0; jd[n].cy = (c[k].y0 + c[k].y1) / 2.0; jd[n].h = h; jd[n].x0 = c[k].x0; jd[n].x1 = c[k].x1;
+        jd[n].digit = 1; jd[n].dist = d; n++;
+    }
     /* digits printed touching each other ("565" in a bold font) form one wide shape: cut it at its
        thinnest columns into digit-wide pieces and read each */
     {
@@ -242,13 +328,19 @@ int jianpu_read_page(const Bin *b, int page, Score *s) {
             }
         }
     }
+    /* the header stands on the first page: later pages go on in the same key and metre */
+    if (have_key) { if (!doc->have_key) { doc->have_key = 1; doc->tonic = tonic; } }
+    else if (doc->have_key) tonic = doc->tonic;
+    if (doc->ts_num) { ts_num = doc->ts_num; ts_den = doc->ts_den; }
+    else if (ts_num) { doc->ts_num = ts_num; doc->ts_den = ts_den; }
+    if (tempo && !doc->tempo) doc->tempo = tempo;
     int base = jianpu_base_pitch(tonic);
-    if (!have_key) score_warn(s, "no \"1=\" key found in the header; assuming 1=C");
+    int row0 = doc->nrows;
     /* 4. every music row */
-    EvList ev = {0};
     int beat = TPQ * 4 / (ts_den ? ts_den : 4);
     for (int r = 0; r < nrow; r++) {
         if (rown[r] < 4) continue;
+        EvList ev = {0};
         double cy = rowy[r];
         /* digits of the row */
         JD *rd = malloc(sizeof(JD) * n); int m = 0;
@@ -262,7 +354,7 @@ int jianpu_read_page(const Bin *b, int page, Score *s) {
             int w = q->x1 - q->x0 + 1, h = q->y1 - q->y0 + 1;
             double qy = (q->y0 + q->y1) / 2.0;
             if (qy < cy - 1.8 * hd || qy > cy + 1.9 * hd) continue;
-            if (h <= hd * 0.22 && w >= hd * 0.35) {
+            if (h <= hd * 0.22 && w >= hd * 0.35 && w <= 8 * hd) {
                 if (qy > cy + 0.45 * hd) { mk[nmk].kind = 1; }
                 else if (fabs(qy - cy) < 0.3 * hd) mk[nmk].kind = 2;
                 else continue;
@@ -350,18 +442,31 @@ int jianpu_read_page(const Bin *b, int page, Score *s) {
                     if (!dup && nul < 4) { ul_y[nul++] = k2->y; if (k2->y > lowest) lowest = k2->y; }
                 }
             }
+            {
+                double ty[4]; int nt = trace_underlines(b, q->x0, q->x1, (int)g->cx, q->y1, hd, ty, 2);   /* (a third one would be a lyric's stroke) */
+                for (int u = 0; u < nt; u++) {
+                    int dup = 0; for (int v = 0; v < nul; v++) if (fabs(ul_y[v] - ty[u]) < hd * 0.12) dup = 1;
+                    if (!dup && nul < 4) ul_y[nul++] = ty[u];
+                }
+            }
             /* underlines stack right under the digit; a stroke of a lyric below is not one */
             for (int a = 1; a < nul; a++) { double v = ul_y[a]; int j = a; while (j > 0 && ul_y[j - 1] > v) { ul_y[j] = ul_y[j - 1]; j--; } ul_y[j] = v; }
             {
                 int keep = 0; double prev = q->y1;
                 for (int u = 0; u < nul; u++) {
-                    if (ul_y[u] - prev > (keep == 0 ? 0.65 : 0.45) * hd) break;
+                    double gap = ul_y[u] - prev, lim = (keep == 0 ? 0.65 : 0.45) * hd;
+                    /* lines of one stack are as close to each other as the first is to the digit;
+                       the top stroke of a lyric comes later */
+                    if (keep && lim > 1.25 * (ul_y[0] - q->y1)) lim = 1.25 * (ul_y[0] - q->y1);
+                    if (gap > lim) break;
                     prev = ul_y[u]; keep++;
                 }
                 nul = keep;
                 lowest = q->y1; for (int u = 0; u < nul; u++) if (ul_y[u] > lowest) lowest = ul_y[u];
             }
             ul = nul;
+            int traced_dot = trace_dot(b, (int)g->cx, (int)lowest, hd, ul ? 0.1 : 0.15);   /* under an underline it (nearly) touches; the top of a lyric comes later */
+            double low[4]; int nlow = 0;   /* octave dots under the digit */
             double nextx = (i + 1 < m) ? rd[i + 1].cx : 1e9;
             double barx = bi < nb ? row_bars[bi] : 1e9;
             double limit = nextx < barx ? nextx : barx;
@@ -371,7 +476,7 @@ int jianpu_read_page(const Bin *b, int page, Score *s) {
                 if (k2->kind == 3) {
                     if (fabs(mx - g->cx) < (dw * 0.6 > 0.35 * hd ? dw * 0.6 : 0.35 * hd)) {
                         if (k2->y < q->y0 && k2->y > q->y0 - 1.3 * hd) octave++;
-                        else if (k2->y > lowest && k2->y < lowest + 1.3 * hd) octave--;
+                        else if (k2->y > lowest && k2->y < lowest + 1.3 * hd && nlow < 4 && fabs(mx - g->cx) <= 0.16 * hd && k2->x1 - k2->x0 + 1 >= 0.185 * hd) low[nlow++] = k2->y;   /* centred: specks of the lyrics are not */
                     } else if (mx > q->x1 && mx < q->x1 + 2.5 * hd && mx < limit && fabs(k2->y - (cy - 0.1 * hd)) < 0.4 * hd) {   /* a dot in the gap before the next digit belongs to this one */
                         /* one of two dots stacked (the ":" of a repeat sign) is not a duration dot */
                         int stacked = 0;
@@ -383,6 +488,14 @@ int jianpu_read_page(const Bin *b, int page, Score *s) {
                         if (!stacked) augdot = 1;
                     }
                 } else if (k2->kind == 2 && mx > q->x1 && mx < limit) dashes++;
+            }
+            {
+                /* each dot close under the one before: a dot further down belongs to the lyrics */
+                for (int a = 1; a < nlow; a++) { double v = low[a]; int j = a; while (j > 0 && low[j - 1] > v) { low[j] = low[j - 1]; j--; } low[j] = v; }
+                double prev = lowest; int cnt = 0;
+                for (int a = 0; a < nlow; a++) { if (low[a] - prev > (a ? 0.4 : 0.55) * hd || (a && traced_dot)) break; prev = low[a]; cnt++; }
+                if (!cnt && traced_dot) cnt = 1;
+                octave -= cnt;
             }
             /* accidental: a small glyph just left of the digit, raised */
             int acc = 0;
@@ -415,81 +528,107 @@ int jianpu_read_page(const Bin *b, int page, Score *s) {
         /* the end of a row is a bar line in practice */
         if (ev.n && !ev.e[ev.n - 1].barline) { Ev e = {0}; e.barline = 1; evlist_add(&ev, e); }
         free(rd); free(mk);
-    }
-    /* ties between equal notes: thin arcs above the row */
-    StaffHeader hdr = {fifths_of_major(tonic), 1, ts_num ? ts_num : 4, ts_den ? ts_den : 4, ts_num > 0};
-    s->src = SRC_JIANPU;
-    if (tempo) s->tempo = tempo;
-    Anchor *anc = NULL; int nanc = 0;
-    static PendMark pm[512]; int npm = 0;   /* road-map signs and words around the rows */
-    events_to_score(s, &ev, 1, &hdr, &anc, &nanc);
-    /* play lines, one per row: the anchors come row after row, x jumps back at a new row */
-    {
-        float *px = malloc(sizeof(float) * (nanc + 1)); int *pt = malloc(sizeof(int) * (nanc + 1));
-        int np = 0, row = 0;
-        double rows[256]; int nr = 0;
-        for (int r = 0; r < nrow; r++) if (rown[r] >= 4 && nr < 256) rows[nr++] = rowy[r];
-        for (int k = 0; k <= nanc; k++) {
-            if (k == nanc || (np > 0 && anc[k].x < px[np - 1] - b->w * 0.3)) {
-                if (row < nr) score_add_playline(s, page, (float)(rows[row] - 1.7 * hd), (float)(rows[row] + 1.7 * hd), (float)hd, px, pt, np);
-                row++; np = 0;
-                if (k == nanc) break;
-            }
-            if (np > 0 && anc[k].x < px[np - 1]) continue;
-            px[np] = (float)anc[k].x; pt[np] = anc[k].tick; np++;
+        if (doc->repeat_next && ev.n) {
+            if (!ev.e[0].barline) { Ev e = {0}; evlist_add(&ev, e); memmove(&ev.e[1], &ev.e[0], sizeof(Ev) * (ev.n - 1)); ev.e[0] = e; ev.e[0].barline = 1; }
+            ev.e[0].repeat |= 1; doc->repeat_next = 0;
         }
-        free(px); free(pt);
-        /* repeat endings, segno/coda and D.C./D.S./Fine around each row, as on a staff: each row
-           is described as a staff of its own (its anchors numbered by row) */
-        {
-            int r2 = 0; double lastx = -1;
-            double rx0[256], rx1[256];
-            for (int q = 0; q < 256; q++) { rx0[q] = 1e9; rx1[q] = -1e9; }
-            for (int k = 0; k < nanc; k++) {
-                if (k > 0 && anc[k].x < lastx - b->w * 0.3) r2++;
-                anc[k].staff = r2; lastx = anc[k].x;
-                if (r2 < 256) { if (anc[k].x < rx0[r2]) rx0[r2] = anc[k].x; if (anc[k].x > rx1[r2]) rx1[r2] = anc[k].x; }
-            }
-            npm = 0;
-            for (int q = 0; q < nr && q <= r2; q++) {
-                Staff st; memset(&st, 0, sizeof st);
-                st.nlines = 5; st.d = 0.5 * hd; st.t = 2;
-                st.y[0] = rows[q] - 0.6 * hd; st.y[4] = rows[q] + 0.6 * hd;
-                for (int k = 1; k < 4; k++) st.y[k] = st.y[0] + k * (st.y[4] - st.y[0]) / 4;
-                st.x0 = (int)(rx0[q] - hd); st.x1 = (int)(rx1[q] + hd);
-                st.hi = q + 1 < nr ? (rows[q] + rows[q + 1]) / 2 : rows[q] + 3 * hd;
-                int ylim = q > 0 ? (int)(rows[q - 1] + 0.9 * hd) : 0;
-                road_find_marks(b, c, nc, labels, &st, ylim, q, pm, &npm, 512, 0);
-            }
-            road_map_marks(s, pm, npm, anc, nanc);
+        if (ev.n > 1 && (ev.e[ev.n - 1].repeat & 1)) { ev.e[ev.n - 1].repeat &= ~1; doc->repeat_next = 1; }
+        if (doc->nrows == doc->cap) {
+            doc->cap = doc->cap ? doc->cap * 2 : 32;
+            doc->rows = realloc(doc->rows, sizeof(EvList) * doc->cap); doc->info = realloc(doc->info, sizeof(JRow) * doc->cap);
         }
-        free(anc);
+        doc->rows[doc->nrows] = ev;
+        doc->info[doc->nrows].page = page; doc->info[doc->nrows].y = cy; doc->info[doc->nrows].hd = hd;
+        doc->nrows++;
     }
-    if (have_key) { s->key_fifths = fifths_of_major(tonic); }
+    /* repeat endings, segno/coda and D.C./D.S./Fine around each row, as on a staff: each row is
+       described as a staff of its own */
+    int pm0 = doc->npm;
+    for (int q = row0; q < doc->nrows; q++) {
+        const EvList *l = &doc->rows[q];
+        double x0 = 1e9, x1 = -1e9, y = doc->info[q].y;
+        for (int k = 0; k < l->n; k++) {
+            if (l->e[k].x <= 0) continue;
+            double a = l->e[k].x - (l->e[k].barline ? 0 : 30), z = l->e[k].x + (l->e[k].barline ? 0 : 60);
+            if (a < x0) x0 = a; if (z > x1) x1 = z;
+        }
+        if (x1 < x0) continue;
+        Staff st; memset(&st, 0, sizeof st);
+        st.nlines = 5; st.d = 0.5 * hd; st.t = 2;
+        st.y[0] = y - 0.6 * hd; st.y[4] = y + 0.6 * hd;
+        for (int k = 1; k < 4; k++) st.y[k] = st.y[0] + k * (st.y[4] - st.y[0]) / 4;
+        st.x0 = (int)(x0 - hd); st.x1 = (int)(x1 + hd);
+        st.hi = q + 1 < doc->nrows ? (y + doc->info[q + 1].y) / 2 : y + 3 * hd;
+        int ylim = q > row0 ? (int)(doc->info[q - 1].y + 0.9 * hd) : 0;
+        road_find_marks(b, c, nc, labels, &st, ylim, q, doc->pm, &doc->npm, 1024, 0);
+    }
     /* chord names above the rows */
-    for (int r = 0; r < nrow; r++) {
-        if (rown[r] < 4) continue;
+    for (int q = row0; q < doc->nrows; q++) {
+        double y = doc->info[q].y;
         OcrWord w[64];
-        int nw = ocr_chords_in_rect(b, c, nc, labels, 0, (int)(rowy[r] - 3.2 * hd), b->w - 1, (int)(rowy[r] - 1.0 * hd), (int)(1.6 * hd), w, 64);
+        int nw = ocr_chords_in_rect(b, c, nc, labels, 0, (int)(y - 3.2 * hd), b->w - 1, (int)(y - 1.0 * hd), (int)(1.6 * hd), w, 64);
         for (int k = 0; k < nw; k++) {
             /* "D.C. al Fine" and the like are not chord names */
             int in_word = 0;
-            for (int q = 0; q < npm; q++)
-                if (pm[q].kind != RM_VOLTA && w[k].x0 < pm[q].x1 + 2 && w[k].x1 > pm[q].x0 - 2 && w[k].y0 < pm[q].y1 + 2 && w[k].y1 > pm[q].y0 - 2) in_word = 1;
+            const PendMark *pm = doc->pm;
+            for (int z = pm0; z < doc->npm; z++)
+                if (pm[z].kind != RM_VOLTA && w[k].x0 < pm[z].x1 + 2 && w[k].x1 > pm[z].x0 - 2 && w[k].y0 < pm[z].y1 + 2 && w[k].y1 > pm[z].y0 - 2) in_word = 1;
             if (in_word) continue;
+            if (doc->nchords == doc->capchords) { doc->capchords = doc->capchords ? doc->capchords * 2 : 64; doc->chords = realloc(doc->chords, sizeof(JChord) * doc->capchords); }
+            doc->chords[doc->nchords].row = q; doc->chords[doc->nchords].w = w[k]; doc->nchords++;
+        }
+    }
+    (void)s;
+    free(jd); free(c); free(labels);
+    return doc->nrows > row0;
+}
+
+void jianpu_free(JianpuDoc *doc) {
+    for (int q = 0; q < doc->nrows; q++) free(doc->rows[q].e);
+    free(doc->rows); free(doc->info); free(doc->chords); free(doc);
+}
+
+/* all pages read: lay the rows out in time, one after the other */
+int jianpu_finish(JianpuDoc *doc, Score *s) {
+    int got = 0;
+    if (doc->nrows) {
+        if (!doc->have_key) score_warn(s, "no \"1=\" key found in the header; assuming 1=C");
+        StaffHeader hdr = {fifths_of_major(doc->tonic), 1, doc->ts_num ? doc->ts_num : 4, doc->ts_num ? doc->ts_den : 4, doc->ts_num > 0};
+        s->src = SRC_JIANPU;
+        if (doc->tempo) s->tempo = doc->tempo;
+        Anchor *anc = NULL; int nanc = 0;
+        events_to_score(s, doc->rows, doc->nrows, &hdr, &anc, &nanc);
+        /* play lines, one per row */
+        float *px = malloc(sizeof(float) * (nanc + 1)); int *pt = malloc(sizeof(int) * (nanc + 1));
+        for (int q = 0; q < doc->nrows; q++) {
+            double y = doc->info[q].y, hd = doc->info[q].hd; int np = 0;
+            for (int k = 0; k < nanc; k++) {
+                if (anc[k].staff != q || (np > 0 && anc[k].x < px[np - 1])) continue;
+                px[np] = (float)anc[k].x; pt[np] = anc[k].tick; np++;
+            }
+            if (np) score_add_playline(s, doc->info[q].page, (float)(y - 1.7 * hd), (float)(y + 1.7 * hd), (float)hd, px, pt, np);
+        }
+        free(px); free(pt);
+        road_map_marks(s, doc->pm, doc->npm, anc, nanc);
+        free(anc);
+        if (doc->have_key) s->key_fifths = fifths_of_major(doc->tonic);
+        /* chord names: at the nearest note of their row */
+        for (int k = 0; k < doc->nchords; k++) {
+            const JRow *r = &doc->info[doc->chords[k].row]; const OcrWord *w = &doc->chords[k].w;
             int best = -1; double bd = 1e9;
             for (int q = 0; q < s->nnotes; q++) {
-                if (fabs(s->notes[q].box.y - rowy[r]) > hd) continue;
-                double dx = abs(s->notes[q].box.x - w[k].x0);
+                if (s->notes[q].box.page != r->page || fabs(s->notes[q].box.y - r->y) > r->hd) continue;
+                double dx = abs(s->notes[q].box.x - w->x0);
                 if (dx < bd) { bd = dx; best = q; }
             }
             if (best < 0) continue;
             ChordSym *cs = score_add_chord(s);
-            cs->start = s->notes[best].start; cs->chord = w[k].chord;
-            snprintf(cs->text, sizeof cs->text, "%s", w[k].text);
-            cs->box.page = page; cs->box.x = w[k].x0; cs->box.y = w[k].y0; cs->box.w = w[k].x1 - w[k].x0; cs->box.h = w[k].y1 - w[k].y0;
+            cs->start = s->notes[best].start; cs->chord = w->chord;
+            snprintf(cs->text, sizeof cs->text, "%s", w->text);
+            cs->box.page = r->page; cs->box.x = w->x0; cs->box.y = w->y0; cs->box.w = w->x1 - w->x0; cs->box.h = w->y1 - w->y0;
         }
+        got = s->nnotes > 0;
     }
-    free(ev.e); free(jd); free(c); free(labels);
-    return s->nnotes > 0;
+    jianpu_free(doc);
+    return got;
 }

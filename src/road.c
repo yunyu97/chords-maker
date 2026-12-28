@@ -43,6 +43,13 @@ int score_play_segments(const Score *s, int *wstart, int *wlen, int max) {
             break;
         }
     }
+    /* a bracket is often drawn over the first measure of an ending only: a first ending goes on to
+       the repeat sign right before the next ending */
+    for (int m = 0; m < nm; m++) {
+        if (!volta[m] || re[m] || (m + 1 < nm && volta[m + 1])) continue;
+        int e = m + 1; while (e < nm && !re[e] && !rs[e] && !volta[e]) e++;
+        if (e + 1 < nm && re[e] && !volta[e] && !rs[e] && volta[e + 1] && !(volta[e + 1] & volta[m])) for (int q = m + 1; q <= e; q++) volta[q] = volta[m];
+    }
     int segno_m = -1, coda_m = -1;
     for (int m = 0; m < nm; m++) { if (segno[m] && segno_m < 0) segno_m = m; if (coda[m] && coda_m < 0) coda_m = m; }
 
