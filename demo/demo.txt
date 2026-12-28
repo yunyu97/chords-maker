@@ -25,13 +25,17 @@
 30.0  click   Stop
 30.4  caption 6. Save the page with its chords and a chord chart
 30.6  saveclick 4.2
-35.4  caption Reads numbered notation (jianpu) too, with its repeats
-35.6  openclick demo/ode-jianpu.png
-37.4  hl      info 2.6
-37.6  click   Play
-43.6  caption ...and guitar TAB with staff notation
-43.8  openclick examples/greensleeves-staff-tab.png
-45.8  click   Play
-51.6  click   Stop
-52.0  card    Chords Maker|*Photos, scans, PDFs: staff, TAB, jianpu, chord sheets|*Easy, Normal and Difficult chords, with a capo|*Plays repeats, endings, D.C. and D.S. in order|*Save as MIDI, MusicXML, WAV, or the page with chords|Free and open source: github.com/yunyu97/chords-maker
-60.0  end
+35.4  caption 7. Chords printed for a capo? It works out the fret by itself
+35.6  openclick tests/pages/capo-sheet.png
+37.6  hl      levelinfo 3.2
+38.0  click   Play
+41.4  caption You play G shapes; with capo 2 they sound in A, like the melody
+44.8  caption Reads numbered notation (jianpu) too, with its repeats
+45.0  openclick demo/ode-jianpu.png
+46.8  click   Play
+49.8  caption ...and guitar TAB with staff notation
+50.0  openclick examples/greensleeves-staff-tab.png
+51.8  click   Play
+54.8  click   Stop
+55.0  card    Chords Maker|*Photos, scans, PDFs: staff, TAB, jianpu, chord sheets|*Easy, Normal and Difficult chords|*Finds the capo a song sheet needs, or suggests one|*Plays repeats, endings, D.C. and D.S. in order|*Save as MIDI, MusicXML, WAV, or the page with chords|Free and open source: github.com/yunyu97/chords-maker
+61.0  end
