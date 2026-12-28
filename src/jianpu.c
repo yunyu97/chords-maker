@@ -125,9 +125,11 @@ int jianpu_read_page(const Bin *b, int page, JianpuDoc *doc, Score *s) {
     for (int i = 0; i < n; i++) hs[i] = jd[i].h;
     for (int i = 1; i < n; i++) { int v = hs[i], j = i; while (j > 0 && hs[j - 1] > v) { hs[j] = hs[j - 1]; j--; } hs[j] = v; }
     int hd = hs[n / 2];
-    /* where other print outnumbers the notes (chord letters: a "G" looks like a "6"), another height
-       may give far more digits in proper rows */
-    {
+    /* on song sheets with TAB, other print may outnumber the notes (chord letters: a "G" looks like
+       a "6"): another height may give far more digits in proper rows */
+    int with_tab = 0;
+    for (int q = 0; q < nts; q++) if (ts[q].nlines == 6) with_tab = 1;
+    if (with_tab) {
         int base = digits_in_rows(jd, n, c, nc, hd), most = base, alt = hd;
         for (int i = 0; i < n; i++) {
             if (i && hs[i] == hs[i - 1]) continue;
